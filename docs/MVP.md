@@ -25,7 +25,7 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 ## Map and pathfinding
 
 - Handcrafted 40×30 grid, 32 px tiles.
-- HQ near center; one outpost in a resource-rich area; enemy spawn points at map edges.
+- HQ near center; one outpost in a resource-rich area; enemies spawn from the left edge only.
 - Grid-based flow field (BFS/Dijkstra) from HQ. Walls block cells; recompute only when walls change.
 - Enemies follow the flow field; if blocked, attack the nearest wall.
 

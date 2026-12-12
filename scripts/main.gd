@@ -112,7 +112,7 @@ func _init_buildings() -> void:
 func _init_resources() -> void:
 	nodes = []
 	var kinds := ["wood", "stone", "metal"]
-	for i in [Vector2i(5, 9), Vector2i(13, 8), Vector2i(27, 9), Vector2i(35, 20), Vector2i(5, 20), Vector2i(14, 20), Vector2i(28, 20)]:
+	for i in [Vector2i(5, 9), Vector2i(13, 8), Vector2i(27, 9), Vector2i(35, 12), Vector2i(5, 20), Vector2i(14, 20), Vector2i(28, 20)]:
 		nodes.append({"cell": i, "kind": kinds[nodes.size() % 3], "amount": 100})
 
 func _init_audio() -> void:
@@ -317,12 +317,8 @@ func _destroy_building(cell: Vector2i) -> void:
 	_add_float("防线缺口", c, Color("#ff8d86"))
 
 func _spawn_enemy() -> void:
-	var c := Vector2.ZERO
-	match rng.randi_range(0, 3):
-		0: c = Vector2(rng.randi_range(0, COLS - 1), 0)
-		1: c = Vector2(rng.randi_range(0, COLS - 1), ROWS - 1)
-		2: c = Vector2(0, rng.randi_range(0, ROWS - 1))
-		_: c = Vector2(COLS - 1, rng.randi_range(0, ROWS - 1))
+	# All enemies enter from the left edge, so attacks come from one direction.
+	var c := Vector2(0, rng.randi_range(0, ROWS - 1))
 	var kind: String = ["walker", "fast", "breaker"][rng.randi_range(0, 2)]
 	var hp := 30.0 + day * 8.0
 	if kind == "breaker":
@@ -843,7 +839,7 @@ func _draw_hud() -> void:
 
 	if show_upgrades:
 		var ux := vs.x - 252.0
-		var uy := HUD_H + 16.0
+		var uy := vs.y - 344.0
 		var panel := Rect2(ux - 12, uy - 30, 248, UPGRADE_IDS.size() * 42 + 44)
 		draw_rect(panel, Color(0.09, 0.08, 0.16, 0.86))
 		draw_rect(panel, Color(1, 1, 1, 0.1), false, 1.0)

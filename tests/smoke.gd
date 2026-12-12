@@ -105,6 +105,7 @@ func _run() -> void:
 	m._click_cell(node.cell)
 	check(node.amount < node_before and m.resources["wood"] > wood_before, "gathering transfers resources")
 
+	m.buildings[m.outpost_cell] = {"kind": "OUTPOST", "hp": 350.0, "max": 350.0}
 	m.upgrades["outpost_capacity"] = 0
 	m.selected_build = 3
 	m._try_place(Vector2i(8, 19))
