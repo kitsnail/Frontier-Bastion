@@ -86,4 +86,6 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 - Save/load round-trips player position, wave, pause state, resources, upgrades, nodes, buildings, day, phase, and timer.
 - Surviving the final wave triggers victory; a destroyed HQ triggers defeat; victory state round-trips through save/load.
 - No obvious runtime errors in a 5-minute headless run.
+- macOS export builds and runs headless with textures loaded from imported resources.
+- GitHub Actions smoke workflow runs on push / PR.
 - Target 60 FPS on Apple Silicon with a few hundred enemies; benchmark and tune.
