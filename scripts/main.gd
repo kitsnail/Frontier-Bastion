@@ -56,10 +56,10 @@ var resources := {"wood": 90, "stone": 70, "metal": 35}
 var upgrades := {"wall_tier": 1, "tower_damage": 0, "tower_range": 0, "gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0}
 
 var player := Vector2(19.5, 16.0)
-var cam := Vector2(20.0, 15.0)
+var cam := player * TILE
 var move_target := Vector2(-1, -1)
 var hq_cell := Vector2i(20, 15)
-var outpost_cell := Vector2i(7, 23)
+var outpost_cell := Vector2i(7, 19)
 
 var phase := "DAY"
 var day := 1
@@ -108,7 +108,7 @@ func _init_buildings() -> void:
 func _init_resources() -> void:
 	nodes = []
 	var kinds := ["wood", "stone", "metal"]
-	for i in [Vector2i(5, 5), Vector2i(11, 8), Vector2i(31, 6), Vector2i(35, 20), Vector2i(5, 24), Vector2i(14, 25), Vector2i(28, 24)]:
+	for i in [Vector2i(5, 5), Vector2i(11, 8), Vector2i(31, 6), Vector2i(35, 20), Vector2i(5, 20), Vector2i(14, 20), Vector2i(28, 20)]:
 		nodes.append({"cell": i, "kind": kinds[nodes.size() % 3], "amount": 100})
 
 func _init_audio() -> void:
@@ -205,7 +205,7 @@ func _move_player(delta: float) -> void:
 	player.y = clampf(player.y, 0.5, ROWS - 0.5)
 
 func _update_camera(delta: float) -> void:
-	cam = cam.lerp(player, minf(1.0, delta * 6.0))
+	cam = cam.lerp(player * TILE, minf(1.0, delta * 6.0))
 
 func _simulate(delta: float) -> void:
 	if phase == "NIGHT":
@@ -403,9 +403,10 @@ func _switch_phase() -> void:
 		phase_time = 30.0
 		for n in nodes:
 			n.amount = 100
-		var bonus: int = 5 + int(upgrades.outpost_capacity) * 3
-		resources.metal += bonus
-		_add_float("+%d METAL" % bonus, Vector2(outpost_cell) + Vector2(0.5, 0.5), Color("#8fd0e8"))
+		if buildings.has(outpost_cell) and buildings[outpost_cell].hp > 0.0:
+			var bonus: int = 5 + int(upgrades.outpost_capacity) * 3
+			resources.metal += bonus
+			_add_float("+%d METAL" % bonus, Vector2(outpost_cell) + Vector2(0.5, 0.5), Color("#8fd0e8"))
 		_toast("DAWN %02d" % day)
 		_save_game()
 
@@ -503,6 +504,20 @@ func _can_afford(cost: Dictionary) -> bool:
 			return false
 	return true
 
+func _is_tower(kind: String) -> bool:
+	return kind in ["ARROW", "CANNON", "SLOW"]
+
+func _outpost_tower_count() -> int:
+	if not buildings.has(outpost_cell) or buildings[outpost_cell].hp <= 0.0:
+		return 0
+	var count := 0
+	for cell in buildings:
+		if not _is_tower(buildings[cell].kind):
+			continue
+		if absi(cell.x - outpost_cell.x) <= 3 and absi(cell.y - outpost_cell.y) <= 3:
+			count += 1
+	return count
+
 func _try_place(cell: Vector2i) -> void:
 	if cell.x < 0 or cell.y < 0 or cell.x >= COLS or cell.y >= ROWS:
 		return
@@ -513,6 +528,13 @@ func _try_place(cell: Vector2i) -> void:
 			return
 	var kind: String = BUILD_KINDS[selected_build]
 	var cost: Dictionary = BUILD_COSTS[selected_build]
+	if _is_tower(kind):
+		var capacity: int = 2 + int(upgrades.outpost_capacity)
+		var outpost_alive: bool = buildings.has(outpost_cell) and buildings[outpost_cell].hp > 0.0
+		var near_outpost: bool = outpost_alive and absi(cell.x - outpost_cell.x) <= 3 and absi(cell.y - outpost_cell.y) <= 3
+		if near_outpost and _outpost_tower_count() >= capacity:
+			_toast("OUTPOST SLOTS FULL")
+			return
 	if not _can_afford(cost):
 		_toast("NOT ENOUGH RESOURCES")
 		return
@@ -851,20 +873,46 @@ func _draw_overlays() -> void:
 # ------------------------------------------------------------------ save/load
 func _save_game() -> void:
 	var data := {
-		"version": 1,
+		"version": 2,
+		"player": {"x": player.x, "y": player.y},
+		"outpost_cell": {"x": outpost_cell.x, "y": outpost_cell.y},
+		"wave": wave,
+		"paused": paused,
 		"resources": resources,
 		"upgrades": upgrades,
 		"day": day,
 		"phase": phase,
 		"phase_time": phase_time,
+		"nodes": [],
 		"buildings": [],
 	}
+	for n in nodes:
+		data.nodes.append({"x": n.cell.x, "y": n.cell.y, "kind": n.kind, "amount": n.amount})
 	for c in buildings:
 		data.buildings.append({"x": c.x, "y": c.y, "data": buildings[c]})
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(data))
 		f.close()
+
+func _safe_int(v: Variant, fallback: int) -> int:
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_STRING or typeof(v) == TYPE_BOOL:
+		return int(v)
+	return fallback
+
+func _safe_float(v: Variant, fallback: float) -> float:
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_STRING or typeof(v) == TYPE_BOOL:
+		return float(v)
+	return fallback
+
+func _safe_bool(v: Variant, fallback: bool) -> bool:
+	if typeof(v) == TYPE_BOOL:
+		return v
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+		return v != 0
+	if typeof(v) == TYPE_STRING:
+		return v.to_lower() == "true"
+	return fallback
 
 func _load_game() -> void:
 	if not FileAccess.file_exists(SAVE_PATH):
@@ -874,17 +922,110 @@ func _load_game() -> void:
 		return
 	var parsed = JSON.parse_string(f.get_as_text())
 	f.close()
-	if typeof(parsed) != TYPE_DICTIONARY or int(parsed.get("version", 0)) != 1:
+	if typeof(parsed) != TYPE_DICTIONARY:
 		return
-	resources = parsed.get("resources", resources)
-	upgrades = parsed.get("upgrades", upgrades)
-	day = int(parsed.get("day", day))
-	phase = str(parsed.get("phase", phase))
-	phase_time = float(parsed.get("phase_time", phase_time))
-	buildings.clear()
-	for item in parsed.get("buildings", []):
-		if typeof(item) != TYPE_DICTIONARY:
-			continue
-		buildings[Vector2i(int(item.x), int(item.y))] = item.data
-	if not buildings.has(hq_cell):
+	var ver = _safe_int(parsed.get("version", 0), 0)
+	if ver != 1 and ver != 2:
+		return
+	var p = parsed.get("player", {})
+	if typeof(p) == TYPE_DICTIONARY:
+		player = Vector2(_safe_float(p.get("x", player.x), player.x),
+			_safe_float(p.get("y", player.y), player.y))
+	wave = _safe_int(parsed.get("wave", wave), wave)
+	paused = _safe_bool(parsed.get("paused", paused), paused)
+	if ver == 1 and (not parsed.has("outpost_cell") or typeof(parsed.get("outpost_cell", {})) != TYPE_DICTIONARY):
+		outpost_cell = Vector2i(7, 19)
+	var oc = parsed.get("outpost_cell", {})
+	if typeof(oc) == TYPE_DICTIONARY:
+		outpost_cell = Vector2i(_safe_int(oc.get("x", outpost_cell.x), outpost_cell.x),
+			_safe_int(oc.get("y", outpost_cell.y), outpost_cell.y))
+	if ver == 1 and outpost_cell == Vector2i(7, 23):
+		outpost_cell = Vector2i(7, 19)
+	var r = parsed.get("resources", resources)
+	if typeof(r) == TYPE_DICTIONARY:
+		for k in ["wood", "stone", "metal"]:
+			resources[k] = _safe_int(r.get(k, resources[k]), resources[k])
+	else:
+		resources = {"wood": 90, "stone": 70, "metal": 35}
+	var u = parsed.get("upgrades", upgrades)
+	if typeof(u) == TYPE_DICTIONARY:
+		for id in UPGRADE_IDS:
+			upgrades[id] = _safe_int(u.get(id, upgrades[id]), upgrades[id])
+	else:
+		upgrades = {"wall_tier": 1, "tower_damage": 0, "tower_range": 0,
+			"gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0}
+	day = _safe_int(parsed.get("day", day), day)
+	var ph = parsed.get("phase", phase)
+	if typeof(ph) == TYPE_STRING and (ph == "DAY" or ph == "NIGHT" or ph == "DEFEAT"):
+		phase = ph
+	phase_time = _safe_float(parsed.get("phase_time", phase_time), phase_time)
+	var nd = parsed.get("nodes", [])
+	if parsed.has("nodes") and typeof(nd) == TYPE_ARRAY:
+		nodes = []
+		for item in nd:
+			if typeof(item) != TYPE_DICTIONARY:
+				continue
+			var kind := str(item.get("kind", ""))
+			if kind not in ["wood", "stone", "metal"]:
+				kind = "wood"
+			nodes.append({
+				"cell": Vector2i(_safe_int(item.get("x", 0), 0), _safe_int(item.get("y", 0), 0)),
+				"kind": kind,
+				"amount": _safe_int(item.get("amount", 0), 0),
+			})
+	else:
+		_init_resources()
+	var bl = parsed.get("buildings", [])
+	if parsed.has("buildings") and typeof(bl) == TYPE_ARRAY:
+		buildings.clear()
+		for item in bl:
+			if typeof(item) != TYPE_DICTIONARY:
+				continue
+			var data_item = item.get("data", {})
+			if typeof(data_item) != TYPE_DICTIONARY:
+				continue
+			var bd: Dictionary = data_item
+			buildings[Vector2i(_safe_int(item.get("x", 0), 0), _safe_int(item.get("y", 0), 0))] = {
+				"kind": str(bd.get("kind", "")),
+				"hp": _safe_float(bd.get("hp", 0.0), 0.0),
+				"max": _safe_float(bd.get("max", 0.0), 0.0),
+				"cool": _safe_float(bd.get("cool", 0.0), 0.0),
+			}
+	else:
+		_init_buildings()
+	if ver == 1:
+		var old_outpost := Vector2i(7, 23)
+		if buildings.has(old_outpost):
+			var old_data: Dictionary = buildings[old_outpost]
+			if buildings.has(outpost_cell) and buildings[outpost_cell].kind == "OUTPOST" and buildings[outpost_cell].hp > 0.0:
+				buildings.erase(old_outpost)
+			elif not buildings.has(outpost_cell):
+				buildings[outpost_cell] = old_data
+				buildings.erase(old_outpost)
+			else:
+				var previous_outpost := outpost_cell
+				var moved := false
+				for candidate in [Vector2i(6, 19), Vector2i(8, 19), Vector2i(7, 18), Vector2i(7, 20),
+					Vector2i(5, 19), Vector2i(9, 19), Vector2i(6, 18), Vector2i(8, 18),
+					Vector2i(6, 20), Vector2i(8, 20)]:
+					if not buildings.has(candidate):
+						buildings[candidate] = old_data
+						outpost_cell = candidate
+						moved = true
+						break
+				if not moved:
+					buildings[outpost_cell] = old_data
+				if moved and buildings.has(previous_outpost) and buildings[previous_outpost].kind == "OUTPOST" and buildings[previous_outpost].hp <= 0.0:
+					buildings.erase(previous_outpost)
+				buildings.erase(old_outpost)
+	if not buildings.has(hq_cell) or buildings[hq_cell].kind != "HQ" or buildings[hq_cell].max <= 0.0:
 		buildings[hq_cell] = {"kind": "HQ", "hp": 1000.0, "max": 1000.0}
+	cam = player * TILE
+	move_target = Vector2(-1, -1)
+	enemies.clear()
+	projectiles.clear()
+	floaters.clear()
+	particles.clear()
+	shake = 0.0
+	toast = ""
+	toast_life = 0.0

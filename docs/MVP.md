@@ -18,7 +18,7 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 - Left click ground: move avatar to that point.
 - Drag from build palette / click grid: place wall or tower.
 - Right click: cancel placement.
-- `1`–`4`: select build type.
+- `1`–`6`: select MOVE / wood wall / stone wall / arrow / cannon / slow tower.
 - `Space`: pause.
 - `Esc`: menu / quit.
 
@@ -39,7 +39,7 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 ## Buildings
 
 - HQ: core; destroyed = run ends.
-- Outpost: resource contribution + limited tower slots.
+- Outpost: resource contribution + limited tower slots. Towers within 3 cells of the outpost are capped at `2 + outpost_capacity`; placement is rejected when full.
 - Walls: wood and stone tiers; repairable.
 - Towers: arrow, cannon, slow; upgrade damage/range/effect.
 - Build placement on grid cells; walls block, towers occupy cells.
@@ -48,8 +48,8 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 
 - Walker, fast runner, wall-breaker.
 - Waves spawn at night; count and HP escalate by day.
-- Custom enemy manager; MultiMeshInstance2D rendering; no per-enemy CharacterBody2D.
-- Projectiles pooled; tower targeting via distance/spatial checks.
+- Custom enemy manager; enemies are drawn as textured sprites in a single `_draw` pass; no per-enemy CharacterBody2D.
+- Projectiles are stored in an array and rendered as arrow sprites; tower targeting uses distance checks.
 
 ## Day/night
 
@@ -67,7 +67,7 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 
 - Versioned JSON.
 - Save on day start and on quit; load on start.
-- Persist resources, buildings, upgrades, day count, phase.
+- Persist resources, buildings, upgrades, day count, phase, player position, wave, pause state, and node amounts. Resources and upgrades are cast to int on load; version 2 is written, and v1 saves are accepted with the outpost cell migrated.
 
 ## Visual and feedback requirements
 
@@ -79,7 +79,8 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 ## Acceptance criteria
 
 - `godot --headless --path . --quit-after 300` exits without script errors.
+- `godot --headless --path . --script res://tests/smoke.gd` passes.
 - Game launches and is playable with the controls above.
-- Save/load works.
+- Save/load round-trips player position, wave, pause state, resources, upgrades, nodes, buildings, day, phase, and timer.
 - No obvious runtime errors in a 5-minute headless run.
 - Target 60 FPS on Apple Silicon with a few hundred enemies; benchmark and tune.

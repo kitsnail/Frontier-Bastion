@@ -9,8 +9,8 @@ A lightweight 2D tower-defense / base-building / resource-gathering game for mac
 - Two wall tiers and three tower types.
 - Three enemy types (walker, fast, wall-breaker).
 - Discrete day/night phases with countdown and pause.
-- 5–8 tech upgrades.
-- Save/load with versioned JSON.
+- Six tech upgrades.
+- Save/load with versioned JSON (v2; v1 saves migrate the outpost cell). Persists player position, wave, pause state, and node amounts.
 - Immediate feedback: floating text, particles, sound, screen shake.
 
 ## Controls
@@ -21,6 +21,7 @@ A lightweight 2D tower-defense / base-building / resource-gathering game for mac
 - Right click: cancel placement.
 - `1`–`6`: select MOVE / wood wall / stone wall / arrow / cannon / slow tower.
 - Click the upgrade panel (or `U` to hide it) to buy the six upgrades.
+- Towers within 3 cells of the outpost share its limited slots: `2 + outpost_capacity` levels.
 - `R`: repair the nearest damaged building.
 - `Space`: pause. `Esc`: save and quit. `F5`: save. `F9`: load.
 
@@ -41,4 +42,4 @@ godot --headless --path . --script res://tests/smoke.gd
 
 ## Status
 
-Initial scaffold. Gameplay, visuals and polish are implemented by the agent team.
+Playable MVP: camera follows the player, day/night waves, flow-field combat, six upgrades, outpost tower slots, generated audio cues, particles, screen shake, and runtime PNG art.

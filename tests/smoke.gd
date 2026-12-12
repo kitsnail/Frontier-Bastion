@@ -16,12 +16,29 @@ func _init() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
+	DirAccess.remove_absolute("user://frontier_save.json")
 	var m: Variant = load("res://scripts/main.gd").new()
 	root.add_child(m)
 
 	# floors and flow field
 	check(m.flow[m.hq_cell.y][m.hq_cell.x] == 0, "flow field seeds HQ with distance 0")
 	check(m.flow[0][0] > 0, "flow field reaches the map corner")
+
+	# outpost is on screen and above the bottom build palette
+	m.shake = 0.0
+	var off0: Vector2 = m._world_offset()
+	var vs: Vector2 = m._view_size()
+	var op_screen: Vector2 = off0 + (Vector2(m.outpost_cell) + Vector2(0.5, 0.5)) * m.TILE
+	check(op_screen.x >= 0.0 and op_screen.x <= vs.x, "outpost is horizontally on screen")
+	check(op_screen.y > m.HUD_H and op_screen.y < vs.y - 70.0, "outpost is visible above the build palette")
+
+	# camera follows the player in pixel space
+	var off_before: Vector2 = m._world_offset()
+	m.player = Vector2(19.5, 6.0)
+	m._update_camera(1.0)
+	var off_after: Vector2 = m._world_offset()
+	check(off_before != off_after, "camera offset changes when the player moves")
+	check(m.cam == m.player * m.TILE, "camera tracks the player in pixel units")
 
 	# placement + wall blocking the flow field
 	m.resources["stone"] = 999
@@ -78,12 +95,239 @@ func _run() -> void:
 	m._process(1.0 / 60.0)
 	check(m.shake < 12.0, "screen shake decays")
 
-	# save/load round trip
+	# gather, build, upgrade
+	m.resources["wood"] = 999
+	m.resources["stone"] = 999
+	m.resources["metal"] = 999
+	var node: Dictionary = m.nodes[0]
+	var node_before: int = node.amount
+	var wood_before: int = m.resources["wood"]
+	m._click_cell(node.cell)
+	check(node.amount < node_before and m.resources["wood"] > wood_before, "gathering transfers resources")
+
+	m.upgrades["outpost_capacity"] = 0
+	m.selected_build = 3
+	m._try_place(Vector2i(8, 19))
+	m._try_place(Vector2i(9, 19))
+	check(m.buildings.has(Vector2i(8, 19)) and m.buildings.has(Vector2i(9, 19)),
+		"two towers fit in the outpost radius")
+	m._try_place(Vector2i(10, 19))
+	check(not m.buildings.has(Vector2i(10, 19)), "third outpost tower is rejected when slots are full")
+	m._try_place(Vector2i(20, 10))
+	check(m.buildings.has(Vector2i(20, 10)), "tower far from the outpost is allowed when outpost slots are full")
+
+	var cap_before: int = m.upgrades["outpost_capacity"]
+	m._buy_upgrade("outpost_capacity")
+	check(m.upgrades["outpost_capacity"] == cap_before + 1, "upgrade purchase increments the level")
+
+	# full save/load round trip
+	m.player = Vector2(12.25, 8.5)
+	m.wave = 3
+	m.paused = true
+	m.resources["wood"] = 123
+	m.resources["stone"] = 45
+	m.resources["metal"] = 7
+	m.upgrades["tower_damage"] = 2
+	m.upgrades["outpost_capacity"] = 1
+	m.nodes[0].amount = 42
+	m.day = 4
+	m.phase = "NIGHT"
+	m.phase_time = 12.5
 	m._save_game()
-	var day_before: int = m.day
+
+	m.player = Vector2(0.0, 0.0)
+	m.wave = 0
+	m.paused = false
+	m.resources["wood"] = 0
+	m.resources["stone"] = 0
+	m.resources["metal"] = 0
+	m.upgrades["tower_damage"] = 0
+	m.upgrades["outpost_capacity"] = 0
+	m.nodes[0].amount = 100
 	m.day = 99
+	m.phase = "DAY"
+	m.phase_time = 30.0
 	m._load_game()
-	check(m.day == day_before, "save/load restores the day counter")
+
+	check(m.player.distance_to(Vector2(12.25, 8.5)) < 0.001, "save/load restores player position")
+	check(m.wave == 3, "save/load restores wave")
+	check(m.paused == true, "save/load restores paused")
+	check(m.resources["wood"] == 123 and m.resources["stone"] == 45 and m.resources["metal"] == 7,
+		"save/load restores resource amounts")
+	check(m.upgrades["tower_damage"] == 2 and m.upgrades["outpost_capacity"] == 1,
+		"save/load restores upgrades")
+	check(m.nodes[0].amount == 42, "save/load restores node amounts")
+	check(m.day == 4 and m.phase == "NIGHT" and absf(m.phase_time - 12.5) < 0.01,
+		"save/load restores day, phase and timer")
+	check(typeof(m.resources["wood"]) == TYPE_INT and typeof(m.upgrades["tower_damage"]) == TYPE_INT,
+		"resources and upgrades are ints after load")
+	check(m.buildings.has(m.hq_cell) and m.buildings.has(m.outpost_cell),
+		"save/load restores HQ and outpost")
+
+	# load clears transient enemies/projectiles
+	m.enemies.append({"pos": Vector2(1, 1), "hp": 10.0, "max": 10.0, "damage": 1.0,
+		"speed": 1.0, "kind": "walker", "slow": 0.0})
+	m.projectiles.append({"pos": Vector2(1, 1), "vel": Vector2(1, 0), "damage": 1.0,
+		"life": 1.0, "slow": 0.0})
+	m._save_game()
+	m._load_game()
+	check(m.enemies.is_empty() and m.projectiles.is_empty(),
+		"load clears transient enemies and projectiles")
+
+	# destroyed outpost loses tower slots and dawn metal bonus
+	m.buildings[m.outpost_cell] = {"kind": "OUTPOST", "hp": 0.0, "max": 350.0}
+	check(m._outpost_tower_count() == 0, "destroyed outpost has no tower slots")
+	m.resources["wood"] = 999
+	m.resources["stone"] = 999
+	m.resources["metal"] = 999
+	m.selected_build = 3
+	m._try_place(Vector2i(10, 19))
+	check(m.buildings.has(Vector2i(10, 19)), "tower is allowed after the outpost is destroyed")
+	var metal_before: int = m.resources["metal"]
+	m.phase = "NIGHT"
+	m.phase_time = 0.0
+	m._switch_phase()
+	check(m.resources["metal"] == metal_before, "destroyed outpost gives no dawn metal bonus")
+
+	# malformed save does not crash the loader
+	var f := FileAccess.open("user://frontier_save.json", FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({
+			"version": 1,
+			"resources": [1, 2, 3],
+			"upgrades": [1],
+			"player": [1, 2],
+			"nodes": "bad",
+			"buildings": "bad",
+		}))
+		f.close()
+	m._load_game()
+	check(m.resources.has("wood") and m.upgrades.has("wall_tier"),
+		"malformed save leaves default resources and upgrades")
+	check(m.buildings.has(m.hq_cell), "malformed save keeps the HQ")
+
+	# malformed dicts with missing keys do not crash
+	var f2 := FileAccess.open("user://frontier_save.json", FileAccess.WRITE)
+	if f2:
+		f2.store_string(JSON.stringify({
+			"version": 1,
+			"resources": {"wood": 1, "stone": 2, "metal": 3},
+			"upgrades": {"wall_tier": 1},
+			"player": {"x": 1, "y": 2},
+			"nodes": [{"kind": "wood"}],
+			"buildings": [{"x": 1, "y": 2, "data": {"kind": "WALL_WOOD"}}],
+		}))
+		f2.close()
+	m._load_game()
+	check(m.nodes.size() == 1 and m.nodes[0].amount == 0,
+		"malformed node defaults to amount 0")
+	check(m.buildings.has(Vector2i(1, 2)),
+		"malformed building loads with default hp/max")
+
+	# v1 save migrates the old outpost cell
+	var f3 := FileAccess.open("user://frontier_save.json", FileAccess.WRITE)
+	if f3:
+		f3.store_string(JSON.stringify({
+			"version": 1,
+			"resources": {"wood": 10, "stone": 10, "metal": 10},
+			"upgrades": {"wall_tier": 1, "tower_damage": 0, "tower_range": 0,
+				"gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0},
+			"day": 2,
+			"phase": "DAY",
+			"phase_time": 20.0,
+			"buildings": [
+				{"x": 20, "y": 15, "data": {"kind": "HQ", "hp": 1000.0, "max": 1000.0}},
+				{"x": 7, "y": 23, "data": {"kind": "OUTPOST", "hp": 350.0, "max": 350.0}},
+			],
+		}))
+		f3.close()
+	m._load_game()
+	check(m.buildings.has(m.outpost_cell), "v1 save migrates outpost to the new cell")
+	check(not m.buildings.has(Vector2i(7, 23)), "v1 save removes the old outpost cell")
+
+	# v1 migration keeps the outpost when the new cell is occupied
+	var f4 := FileAccess.open("user://frontier_save.json", FileAccess.WRITE)
+	if f4:
+		f4.store_string(JSON.stringify({
+			"version": 1,
+			"resources": {"wood": 10, "stone": 10, "metal": 10},
+			"upgrades": {"wall_tier": 1, "tower_damage": 0, "tower_range": 0,
+				"gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0},
+			"day": 2,
+			"phase": "DAY",
+			"phase_time": 20.0,
+			"buildings": [
+				{"x": 20, "y": 15, "data": {"kind": "HQ", "hp": 1000.0, "max": 1000.0}},
+				{"x": 7, "y": 23, "data": {"kind": "OUTPOST", "hp": 350.0, "max": 350.0}},
+				{"x": 7, "y": 19, "data": {"kind": "WALL_WOOD", "hp": 150.0, "max": 150.0}},
+			],
+		}))
+		f4.close()
+	m._load_game()
+	var outposts := 0
+	for cell in m.buildings:
+		if m.buildings[cell].kind == "OUTPOST":
+			outposts += 1
+	check(outposts == 1, "v1 migration keeps the outpost when the new cell is occupied")
+	check(m.outpost_cell != Vector2i(7, 23), "v1 migration updates the outpost cell")
+
+	# v2 save/load restores the migrated outpost cell
+	m._save_game()
+	m.outpost_cell = Vector2i(7, 19)
+	m._load_game()
+	check(m.outpost_cell == Vector2i(6, 19), "v2 save/load restores the migrated outpost cell")
+
+	# malformed phase and node kind
+	var f5 := FileAccess.open("user://frontier_save.json", FileAccess.WRITE)
+	if f5:
+		f5.store_string(JSON.stringify({
+			"version": 1,
+			"resources": {"wood": 1, "stone": 2, "metal": 3},
+			"upgrades": {"wall_tier": 1},
+			"phase": ["DAY"],
+			"nodes": [{"x": 1, "y": 2, "kind": "bogus", "amount": 5}],
+			"buildings": [],
+		}))
+		f5.close()
+	m._load_game()
+	check(m.phase == "DAY", "malformed phase keeps a valid phase")
+	check(m.nodes.size() == 1 and m.nodes[0].kind == "wood",
+		"malformed node kind defaults to wood")
+
+	# v1 save missing nodes/buildings resets to defaults
+	var f6 := FileAccess.open("user://frontier_save.json", FileAccess.WRITE)
+	if f6:
+		f6.store_string(JSON.stringify({
+			"version": 1,
+			"resources": {"wood": 1, "stone": 2, "metal": 3},
+			"upgrades": {"wall_tier": 1},
+		}))
+		f6.close()
+	m._load_game()
+	check(m.nodes.size() == 7, "v1 save without nodes resets to default nodes")
+	check(m.buildings.has(m.outpost_cell), "v1 save without buildings resets to default outpost")
+
+	# v1 migration prefers a healthy outpost over a destroyed one
+	var f7 := FileAccess.open("user://frontier_save.json", FileAccess.WRITE)
+	if f7:
+		f7.store_string(JSON.stringify({
+			"version": 1,
+			"resources": {"wood": 10, "stone": 10, "metal": 10},
+			"upgrades": {"wall_tier": 1, "tower_damage": 0, "tower_range": 0,
+				"gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0},
+			"day": 2,
+			"phase": "DAY",
+			"phase_time": 20.0,
+			"buildings": [
+				{"x": 20, "y": 15, "data": {"kind": "HQ", "hp": 1000.0, "max": 1000.0}},
+				{"x": 7, "y": 23, "data": {"kind": "OUTPOST", "hp": 350.0, "max": 350.0}},
+				{"x": 7, "y": 19, "data": {"kind": "OUTPOST", "hp": 0.0, "max": 350.0}},
+			],
+		}))
+		f7.close()
+	m._load_game()
+	check(m.buildings.has(m.outpost_cell) and m.buildings[m.outpost_cell].hp > 0.0,
+		"v1 migration keeps a healthy outpost over a destroyed one")
 
 	DirAccess.remove_absolute("user://frontier_save.json")
 	print("SMOKE RESULT: %d failure(s)" % fails)
