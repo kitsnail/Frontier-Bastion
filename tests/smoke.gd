@@ -36,9 +36,9 @@ func _run() -> void:
 			team0 += 1
 		else:
 			team1 += 1
-		if e.pos.y < 12.0 or e.pos.y > 19.0:
+		if e.pos.y < 14.0 or e.pos.y > 17.0:
 			centered = false
-		if absf(e.pos.y - 12.5) > 0.001 and absf(e.pos.y - 18.5) > 0.001:
+		if absf(e.pos.y - 14.5) > 0.001 and absf(e.pos.y - 16.5) > 0.001:
 			horizontal = false
 	check(team0 == 15 and team1 == 15, "wave spawns two teams of 15")
 	check(centered, "wave is centered on the left middle")
@@ -386,6 +386,7 @@ func _run() -> void:
 	for e in m.enemies:
 		if e.kind == "boss":
 			check(e.hp > 600.0 and e.damage > 8.0, "boss is stronger than normal monsters")
+			check(absf(e.pos.y - 15.5) < 0.001, "boss is on the central axis")
 	m.enemies.clear()
 	m._check_victory()
 	check(m.phase == "VICTORY", "clearing the final wave triggers victory")

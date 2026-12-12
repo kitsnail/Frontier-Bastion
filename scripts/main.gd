@@ -326,7 +326,7 @@ func _destroy_building(cell: Vector2i) -> void:
 func _spawn_wave(w: int) -> void:
 	# Two teams enter from the middle of the left edge as horizontal lines.
 	for team in 2:
-		var y := 12.0 if team == 0 else 18.0
+		var y := 14.0 if team == 0 else 16.0
 		for i in 15:
 			var c := Vector2(float(i), y)
 			_spawn_enemy_at(c, _wave_kind(w, i), w)
