@@ -78,6 +78,8 @@ var build_buttons: Array = []
 var upgrade_buttons: Array = []
 var show_upgrades := true
 var show_builds := true
+var sidebar_tab := "build"
+var sidebar_tabs: Array = []
 var toast := ""
 var toast_life := 0.0
 
@@ -483,6 +485,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_on_left_click(event.position)
 
 func _on_left_click(pos: Vector2) -> void:
+	for t in sidebar_tabs:
+		if t.rect.has_point(pos):
+			sidebar_tab = t.tab
+			return
 	for b in upgrade_buttons:
 		if b.rect.has_point(pos):
 			_buy_upgrade(b.id)
@@ -808,6 +814,19 @@ func _draw_hud() -> void:
 	draw_rect(Rect2(sx, HUD_H, SIDEBAR_W, vs.y - HUD_H), Color("#171329"))
 	draw_rect(Rect2(sx, HUD_H, 2, vs.y - HUD_H), Color("#4a3f7a"))
 
+	sidebar_tabs.clear()
+	var tw := 116.0
+	var th := 26.0
+	var ty := HUD_H + 12.0
+	for i in 2:
+		var tab: String = "build" if i == 0 else "upgrade"
+		var r := Rect2(sx + 10 + i * (tw + 8), ty, tw, th)
+		sidebar_tabs.append({"rect": r, "tab": tab})
+		var sel := sidebar_tab == tab
+		draw_rect(r, Color("#332a55") if sel else Color("#211c33"))
+		draw_rect(r, Color("#8f7cf0") if sel else Color(1, 1, 1, 0.12), false, 2.0)
+		draw_string(font, r.position + Vector2(10, 18), "建造" if tab == "build" else "升级", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f2ecff"))
+
 	var x := 16.0
 	for key in ["wood", "stone", "metal"]:
 		_chip(Vector2(x, 14), Vector2(150, 44), Color("#221c38"))
@@ -841,49 +860,50 @@ func _draw_hud() -> void:
 
 	var bw := 240.0
 	var bh := 44.0
-	var by := HUD_H + 28.0
-	if show_builds:
-		draw_string(font, Vector2(sx + 10, HUD_H + 18), "建造 (B)", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#ffe3ad"))
-		for i in BUILD_NAMES.size():
-			var r := Rect2(sx + 10, by + i * (bh + 6), bw, bh)
-			build_buttons.append({"rect": r, "index": i})
-			var sel := selected_build == i
-			draw_rect(r, Color("#332a55") if sel else Color("#211c33"))
-			draw_rect(r, Color("#8f7cf0") if sel else Color(1, 1, 1, 0.12), false, 2.0)
-			if i > 0:
-				_blit(BUILD_ICONS[i], Rect2(r.position + Vector2(8, 6), Vector2(32, 32)))
-			else:
-				draw_string(font, r.position + Vector2(12, 30), "WASD", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
-			draw_string(font, r.position + Vector2(48, 20), "[%d] %s" % [i + 1, BUILD_NAMES[i]], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#f2ecff"))
-			var cost_txt := ""
-			for k in BUILD_COSTS[i]:
-				cost_txt += "%d %s " % [BUILD_COSTS[i][k], RES_SHORT[k]]
-			if cost_txt == "":
-				cost_txt = "免费"
-			var afford := _can_afford(BUILD_COSTS[i])
-			draw_string(font, r.position + Vector2(48, 38), cost_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#9a8fc0") if afford else Color("#e0708a"))
-
-	if show_upgrades:
-		var ux := sx + 10
-		var uy := by + BUILD_NAMES.size() * (bh + 6) + 12.0
-		draw_string(font, Vector2(ux, uy - 10), "升级 (U)", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#ffe3ad"))
-		for i in UPGRADE_IDS.size():
-			var id: String = UPGRADE_IDS[i]
-			var r := Rect2(ux, uy + i * 39, bw, 34)
-			upgrade_buttons.append({"rect": r, "id": id})
-			var maxed: bool = upgrades[id] >= UPGRADE_MAX[id]
-			var afford := _can_afford(_upgrade_cost(id)) and not maxed
-			draw_rect(r, Color("#2a2342") if afford else Color("#1e1a30"))
-			draw_rect(r, Color("#6fd2a8") if afford else Color(1, 1, 1, 0.08), false, 1.0)
-			draw_string(font, r.position + Vector2(10, 14), UPGRADE_NAMES[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f2ecff"))
-			var info := "等级 %d/%d" % [upgrades[id], UPGRADE_MAX[id]]
-			if not maxed:
-				var parts := []
-				var cost := _upgrade_cost(id)
-				for k in cost:
-					parts.append("%d %s" % [cost[k], RES_SHORT[k]])
-				info += "   " + " ".join(parts)
-			draw_string(font, r.position + Vector2(10, 28), info, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#9a8fc0") if afford else Color("#e0708a"))
+	var by := HUD_H + 48.0
+	if sidebar_tab == "build":
+		if show_builds:
+			for i in BUILD_NAMES.size():
+				var r := Rect2(sx + 10, by + i * (bh + 6), bw, bh)
+				build_buttons.append({"rect": r, "index": i})
+				var sel := selected_build == i
+				draw_rect(r, Color("#332a55") if sel else Color("#211c33"))
+				draw_rect(r, Color("#8f7cf0") if sel else Color(1, 1, 1, 0.12), false, 2.0)
+				if i > 0:
+					_blit(BUILD_ICONS[i], Rect2(r.position + Vector2(8, 6), Vector2(32, 32)))
+				else:
+					draw_string(font, r.position + Vector2(12, 30), "WASD", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
+				draw_string(font, r.position + Vector2(48, 20), "[%d] %s" % [i + 1, BUILD_NAMES[i]], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#f2ecff"))
+				var cost_txt := ""
+				for k in BUILD_COSTS[i]:
+					cost_txt += "%d %s " % [BUILD_COSTS[i][k], RES_SHORT[k]]
+				if cost_txt == "":
+					cost_txt = "免费"
+				var afford := _can_afford(BUILD_COSTS[i])
+				draw_string(font, r.position + Vector2(48, 38), cost_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#9a8fc0") if afford else Color("#e0708a"))
+		else:
+			draw_string(font, Vector2(sx + 10, by + 10), "建造栏已隐藏 (B)", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
+	elif sidebar_tab == "upgrade":
+		if show_upgrades:
+			for i in UPGRADE_IDS.size():
+				var id: String = UPGRADE_IDS[i]
+				var r := Rect2(sx + 10, by + i * 39, bw, 34)
+				upgrade_buttons.append({"rect": r, "id": id})
+				var maxed: bool = upgrades[id] >= UPGRADE_MAX[id]
+				var afford := _can_afford(_upgrade_cost(id)) and not maxed
+				draw_rect(r, Color("#2a2342") if afford else Color("#1e1a30"))
+				draw_rect(r, Color("#6fd2a8") if afford else Color(1, 1, 1, 0.08), false, 1.0)
+				draw_string(font, r.position + Vector2(10, 14), UPGRADE_NAMES[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f2ecff"))
+				var info := "等级 %d/%d" % [upgrades[id], UPGRADE_MAX[id]]
+				if not maxed:
+					var parts := []
+					var cost := _upgrade_cost(id)
+					for k in cost:
+						parts.append("%d %s" % [cost[k], RES_SHORT[k]])
+					info += "   " + " ".join(parts)
+				draw_string(font, r.position + Vector2(10, 28), info, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#9a8fc0") if afford else Color("#e0708a"))
+		else:
+			draw_string(font, Vector2(sx + 10, by + 10), "升级面板已隐藏 (U)", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
 
 func _draw_end_screen(vs: Vector2, title: String, subtitle: String, color: Color) -> void:
 	draw_rect(Rect2(0, 0, vs.x, vs.y), Color(0.05, 0.02, 0.06, 0.55))
