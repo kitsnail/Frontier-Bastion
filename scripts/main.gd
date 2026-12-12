@@ -450,6 +450,7 @@ func _advance_wave() -> void:
 	if wave >= WIN_WAVES and not victory_reached:
 		return
 	wave += 1
+	day = wave + 1
 	for n in nodes:
 		n.amount = 100
 	if wave > 1 and buildings.has(outpost_cell) and buildings[outpost_cell].hp > 0.0:
@@ -665,6 +666,14 @@ func _outpost_tower_count() -> int:
 			count += 1
 	return count
 
+func _outpost_slot_full(cell: Vector2i) -> bool:
+	if not _is_tower(BUILD_KINDS[selected_build]):
+		return false
+	var capacity: int = 2 + int(upgrades.outpost_capacity)
+	var outpost_alive: bool = buildings.has(outpost_cell) and buildings[outpost_cell].hp > 0.0
+	var near_outpost: bool = outpost_alive and absi(cell.x - outpost_cell.x) <= 3 and absi(cell.y - outpost_cell.y) <= 3
+	return near_outpost and _outpost_tower_count() >= capacity
+
 func _try_place(cell: Vector2i) -> void:
 	if cell.x < 0 or cell.y < 0 or cell.x >= COLS or cell.y >= ROWS:
 		return
@@ -675,13 +684,9 @@ func _try_place(cell: Vector2i) -> void:
 			return
 	var kind: String = BUILD_KINDS[selected_build]
 	var cost: Dictionary = BUILD_COSTS[selected_build]
-	if _is_tower(kind):
-		var capacity: int = 2 + int(upgrades.outpost_capacity)
-		var outpost_alive: bool = buildings.has(outpost_cell) and buildings[outpost_cell].hp > 0.0
-		var near_outpost: bool = outpost_alive and absi(cell.x - outpost_cell.x) <= 3 and absi(cell.y - outpost_cell.y) <= 3
-		if near_outpost and _outpost_tower_count() >= capacity:
-			_toast("哨站塔位已满")
-			return
+	if _is_tower(kind) and _outpost_slot_full(cell):
+		_toast("哨站塔位已满")
+		return
 	if not _can_afford(cost):
 		_toast("资源不足")
 		return
@@ -863,6 +868,11 @@ func _draw_placement(off: Vector2) -> void:
 		return
 	var p := off + _center(hover_cell) * TILE
 	var ok := not buildings.has(hover_cell) and _can_afford(BUILD_COSTS[selected_build])
+	for n in nodes:
+		if n.cell == hover_cell:
+			ok = false
+	if _outpost_slot_full(hover_cell):
+		ok = false
 	var tint := Color(0.6, 1.0, 0.7, 0.55) if ok else Color(1.0, 0.5, 0.5, 0.55)
 	draw_rect(Rect2(off + Vector2(hover_cell) * TILE, Vector2(TILE, TILE)), Color(0, 0, 0, 0.25))
 	_blit(BUILD_ICONS[selected_build], Rect2(p - Vector2(16, 16), Vector2(32, 32)), tint)
@@ -960,7 +970,9 @@ func _draw_hud() -> void:
 		x += 158
 
 	var cx := vs.x * 0.5
-	var wave_title := "准备阶段" if wave == 0 else "第 %02d 波" % wave
+	var wave_title := "第 %02d 天 · 准备阶段" % day
+	if wave > 0:
+		wave_title = "第 %02d 天 · 第 %02d 波" % [day, wave]
 	draw_string(font, Vector2(cx - 130, 34), wave_title, HORIZONTAL_ALIGNMENT_CENTER, 260, 24, Color("#f4d38b"))
 	var timer_label := "准备时间" if wave == 0 else ("下一波" if wave < WIN_WAVES or victory_reached else "本波进行中")
 	draw_string(font, Vector2(cx - 130, 54), timer_label, HORIZONTAL_ALIGNMENT_CENTER, 260, 13, Color("#6fd2a8"))
@@ -1036,7 +1048,7 @@ func _draw_end_screen(vs: Vector2, title: String, subtitle: String, color: Color
 	draw_string(font, Vector2(cx - 300, vs.y * 0.5 - 50), title, HORIZONTAL_ALIGNMENT_CENTER, 600, 44, color)
 	draw_string(font, Vector2(cx - 300, vs.y * 0.5 - 10), subtitle, HORIZONTAL_ALIGNMENT_CENTER, 600, 18, Color("#f2ecff"))
 	var hq: Dictionary = buildings[hq_cell]
-	var stats := "第 %d 波  |  总部 %d/%d" % [wave, int(hq.hp), int(hq.max)]
+	var stats := "第 %d 天 · 第 %d 波  |  总部 %d/%d" % [day, wave, int(hq.hp), int(hq.max)]
 	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 24), stats, HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#9a8fc0"))
 	var res := "木材 %d   石头 %d   金属 %d" % [resources.wood, resources.stone, resources.metal]
 	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 50), res, HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#9a8fc0"))
@@ -1164,7 +1176,7 @@ func _load_game() -> void:
 	else:
 		upgrades = {"wall_tier": 1, "tower_damage": 0, "tower_range": 0,
 			"gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0}
-	day = _safe_int(parsed.get("day", day), day)
+	day = _safe_int(parsed.get("day", wave + 1), wave + 1)
 	var ph = parsed.get("phase", phase)
 	if typeof(ph) == TYPE_STRING and (ph == "BATTLE" or ph == "DEFEAT" or ph == "VICTORY" or ph == "DAY" or ph == "NIGHT"):
 		if ph == "DAY" or ph == "NIGHT":

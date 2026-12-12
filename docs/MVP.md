@@ -7,7 +7,7 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 ## Core loop
 
 - **Continuous battle**: move, gather wood/stone/metal, build/upgrade, repair walls while waves arrive.
-- **Waves**: the run opens with a 60-second preparation window; then every 60 seconds a wave of 30 enemies streams out of the middle of the left edge, roughly one per second, in two horizontal lines at `y=14` and `y=16`, flanking the central axis `y=15`. The first wave is slow and weak; later waves have higher HP, damage and speed; wave 5 adds one boss on the axis.
+- **Waves**: the run opens with a 60-second preparation window; then every 60 seconds a wave of 30 enemies streams out of the middle of the left edge, roughly one per second, in two horizontal lines at `y=14` and `y=16` (enemy centers `y=14.5` and `y=16.5`), flanking the central row `y=15` (center `y=15.5`). The first wave is slow and weak; later waves have higher HP, damage and speed; wave 5 adds one boss at `y=15.5`.
 - **Expansion**: one outpost contributes resources and limited defense.
 - **Victory**: clear wave 5; a settlement screen shows wave, HQ health and resources, with continue/restart/load/exit actions. Continuing after victory keeps the run going without re-triggering victory.
 - **Failure**: HQ destroyed ends the run; the same settlement menu offers restart/load/exit.
@@ -35,7 +35,7 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 ## Resources
 
 - Wood, stone, metal.
-- Resource nodes have finite amounts and respawn each day.
+- Resource nodes have finite amounts and respawn at each wave boundary; each wave is treated as a day (`day = wave + 1`).
 - Gather rate upgrades.
 - Floating text and particles on gather.
 
@@ -50,14 +50,14 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 ## Enemies
 
 - Walker, fast runner, wall-breaker, boss.
-- Each wave queues 30 enemies that stream out of the middle of the left edge about one per second, in two horizontal lines at `y=14` and `y=16`, flanking the central axis `y=15`; the first wave is slow and weak, HP/damage/speed escalate by wave, and wave 5 adds one boss on the axis.
+- Each wave queues 30 enemies that stream out of the middle of the left edge about one per second, in two horizontal lines at `y=14` and `y=16` (centers `y=14.5` and `y=16.5`), flanking the central row `y=15` (center `y=15.5`); the first wave is slow and weak, HP/damage/speed escalate by wave, and wave 5 adds one boss at `y=15.5`.
 - Custom enemy manager; enemies are drawn as textured sprites in a single `_draw` pass; no per-enemy CharacterBody2D.
 - Projectiles are stored in an array and rendered as arrow sprites; tower targeting uses distance checks.
 
 ## Waves
 
 - Continuous battle; no day/night switching.
-- 60-second preparation window at the start; then a 60-second wave timer. 30 enemies per wave stream out of the middle of the left edge about one per second, in two horizontal lines at `y=14` and `y=16`, flanking the central axis `y=15`.
+- 60-second preparation window at the start; then a 60-second wave timer. 30 enemies per wave stream out of the middle of the left edge about one per second, in two horizontal lines at `y=14` and `y=16` (centers `y=14.5` and `y=16.5`), flanking the central row `y=15` (center `y=15.5`).
 - The first wave is slow and weak; wave N+1 gradually scales HP, damage and speed; wave 5 adds one boss.
 - Pause available at any time.
 - Warm visual tint remains constant.
@@ -70,7 +70,7 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 ## Save/load
 
 - Versioned JSON.
-- Save on day start and on quit; load on start.
+- Save on wave advance and on quit; load on start.
 - Persist resources, buildings, upgrades, day count, phase, player position, wave, pause state, and node amounts. Resources and upgrades are cast to int on load; version 2 is written, and v1 saves are accepted with the outpost cell migrated.
 
 ## Visual and feedback requirements
@@ -86,7 +86,7 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 - `godot --headless --path . --script res://tests/smoke.gd` passes.
 - Game launches and is playable with the controls above.
 - Save/load round-trips player position, wave, pause state, resources, upgrades, nodes, buildings, day, phase, and timer.
-- The run starts with a 60-second preparation window; then every 60 seconds a wave of 30 enemies streams out of the middle of the left edge about one per second in two horizontal lines at `y=14` and `y=16`, flanking the central axis `y=15`; the first wave is slow and weak; wave N+1 is stronger; wave 5 adds one boss on the axis.
+- The run starts with a 60-second preparation window; then every 60 seconds a wave of 30 enemies streams out of the middle of the left edge about one per second in two horizontal lines at `y=14` and `y=16` (centers `y=14.5` and `y=16.5`), flanking the central row `y=15` (center `y=15.5`); the first wave is slow and weak; wave N+1 is stronger; wave 5 adds one boss at `y=15.5`.
 - Clearing wave 5 triggers victory; a destroyed HQ triggers defeat; victory state round-trips through save/load.
 - Victory/defeat settlement menu supports continue, restart, load and exit; restart resets the run; continuing after victory does not re-trigger victory.
 - No obvious runtime errors in a 5-minute headless run.
