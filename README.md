@@ -49,7 +49,7 @@ godot --headless --path . --script res://tests/smoke.gd
 godot --headless --path . --export-release "macOS" build/FrontierBastion.app
 ```
 
-`export_presets.cfg` 已包含 macOS 预设；`build/` 已加入 `.gitignore`。
+`export_presets.cfg` 已包含 macOS 预设；`build/` 已加入 `.gitignore`。已实际导出 `build/FrontierBastion.app`，并用 `--headless --quit-after 300` 验证通过。
 
 ## CI
 

@@ -102,11 +102,9 @@ func _load_textures() -> void:
 	for name in ["terrain", "hq", "outpost", "wall_wood", "wall_stone", "tower_arrow", "tower_cannon",
 			"tower_slow", "tree", "rock", "metal_ore", "walker", "fast", "breaker", "arrow"]:
 		var path: String = TEX_DIR + str(name) + ".png"
-		if not FileAccess.file_exists(path):
-			continue
-		var img := Image.load_from_file(path)
-		if img != null:
-			tex[name] = ImageTexture.create_from_image(img)
+		var res: Resource = load(path)
+		if res != null and res is Texture2D:
+			tex[name] = res
 
 func _init_buildings() -> void:
 	buildings = {
