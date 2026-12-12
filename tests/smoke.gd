@@ -30,15 +30,19 @@ func _run() -> void:
 	var team0 := 0
 	var team1 := 0
 	var centered := true
+	var horizontal := true
 	for e in m.enemies:
-		if e.pos.x < 1.0:
+		if e.pos.y < 15.0:
 			team0 += 1
-		elif e.pos.x < 2.0:
+		else:
 			team1 += 1
-		if e.pos.y < 8.0 or e.pos.y > 23.0:
+		if e.pos.y < 12.0 or e.pos.y > 19.0:
 			centered = false
+		if absf(e.pos.y - 12.5) > 0.001 and absf(e.pos.y - 18.5) > 0.001:
+			horizontal = false
 	check(team0 == 15 and team1 == 15, "wave spawns two teams of 15")
 	check(centered, "wave is centered on the left middle")
+	check(horizontal, "two teams form horizontal lines")
 	check(m.enemies[0].pos.x <= 1.5, "enemies enter from the left edge")
 	check(m.enemies[0].kind == "walker", "first wave is all walkers")
 	check(m.enemies[0].hp == 80.0 and m.enemies[0].damage == 1.5,

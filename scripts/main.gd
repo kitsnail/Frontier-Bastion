@@ -324,13 +324,14 @@ func _destroy_building(cell: Vector2i) -> void:
 	_add_float("防线缺口", c, Color("#ff8d86"))
 
 func _spawn_wave(w: int) -> void:
-	# Two teams enter from the middle of the left edge as straight columns.
+	# Two teams enter from the middle of the left edge as horizontal lines.
 	for team in 2:
+		var y := 12.0 if team == 0 else 18.0
 		for i in 15:
-			var c := Vector2(float(team), float(8 + i))
+			var c := Vector2(float(i), y)
 			_spawn_enemy_at(c, _wave_kind(w, i), w)
 	if w == WIN_WAVES:
-		_spawn_enemy_at(Vector2(2.0, 15.0), "boss", w)
+		_spawn_enemy_at(Vector2(0.0, 15.0), "boss", w)
 
 func _wave_kind(w: int, i: int) -> String:
 	var r := rng.randi_range(0, 99)
