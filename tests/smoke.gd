@@ -24,9 +24,16 @@ func _run() -> void:
 	check(m.flow[m.hq_cell.y][m.hq_cell.x] == 0, "flow field seeds HQ with distance 0")
 	check(m.flow[0][0] > 0, "flow field reaches the map corner")
 
-	# continuous battle starts with the first wave
+	# the first minute is preparation time, then the first wave streams in
 	check(m.phase == "BATTLE", "game starts in continuous battle phase")
-	check(m.wave == 1 and m.enemies.size() == 30, "first wave spawns 30 monsters")
+	check(m.wave == 0 and m.enemies.is_empty(), "first minute is preparation time")
+	check(absf(m.wave_time - 60.0) < 0.01, "preparation timer is 60 seconds")
+	m.wave_time = 0.0
+	m._advance_wave()
+	check(m.wave == 1 and m.spawn_queue.size() == 30, "first wave queues 30 monsters")
+	for i in 30:
+		m._update_spawns(1.0)
+	check(m.enemies.size() == 30, "first wave spawns 30 monsters gradually")
 	var team0 := 0
 	var team1 := 0
 	var centered := true
@@ -99,7 +106,11 @@ func _run() -> void:
 
 	# spawned waves advance toward the HQ and deal damage
 	m.enemies.clear()
+	m.spawn_queue.clear()
 	m._spawn_wave(1)
+	check(m.spawn_queue.size() == 30, "wave spawning queues 30 monsters")
+	for i in 30:
+		m._update_spawns(1.0)
 	check(m.enemies.size() == 30, "wave spawning produces 30 monsters")
 	var hq_before: float = m.buildings[m.hq_cell].hp
 	for i in 4000:
@@ -371,13 +382,17 @@ func _run() -> void:
 	# fifth wave adds one boss, and clearing it triggers victory
 	m.buildings[m.hq_cell] = {"kind": "HQ", "hp": 1000.0, "max": 1000.0}
 	m.enemies.clear()
+	m.spawn_queue.clear()
 	m.wave = 4
 	m.phase = "BATTLE"
 	m.paused = false
 	m.victory_reached = false
 	m._advance_wave()
-	check(m.wave == m.WIN_WAVES and m.enemies.size() == 31,
-		"fifth wave spawns 30 monsters plus one boss")
+	check(m.wave == m.WIN_WAVES and m.spawn_queue.size() == 31,
+		"fifth wave queues 30 monsters plus one boss")
+	for i in 31:
+		m._update_spawns(1.0)
+	check(m.enemies.size() == 31, "fifth wave spawns 30 monsters plus one boss")
 	var bosses := 0
 	for e in m.enemies:
 		if e.kind == "boss":
@@ -425,8 +440,14 @@ func _run() -> void:
 
 	# restart resets the whole run and spawns the first wave
 	m._reset_game()
-	check(m.phase == "BATTLE" and m.paused == false and m.wave == 1 and m.day == 1,
+	check(m.phase == "BATTLE" and m.paused == false and m.wave == 0 and m.day == 1,
 		"restart resets phase, wave and day")
+	check(m.enemies.is_empty() and m.spawn_queue.is_empty() and absf(m.wave_time - 60.0) < 0.01,
+		"restart starts with a 60-second preparation time")
+	m.wave_time = 0.0
+	m._advance_wave()
+	for i in 30:
+		m._update_spawns(1.0)
 	check(m.enemies.size() == 30, "restart spawns the first wave")
 	check(m.resources.wood == 90 and m.resources.stone == 70 and m.resources.metal == 35,
 		"restart resets resources")
@@ -442,7 +463,7 @@ func _run() -> void:
 	m.wave = m.WIN_WAVES
 	m.end_buttons = [{"rect": Rect2(0, 0, 100, 30), "action": "restart"}]
 	m._on_left_click(Vector2(50, 15))
-	check(m.phase == "BATTLE" and m.wave == 1, "clicking restart in the settlement menu restarts")
+	check(m.phase == "BATTLE" and m.wave == 0, "clicking restart in the settlement menu restarts")
 
 	# destroyed HQ takes precedence over victory
 	m.buildings[m.hq_cell] = {"kind": "HQ", "hp": 0.0, "max": 1000.0}

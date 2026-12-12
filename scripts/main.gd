@@ -51,6 +51,7 @@ var headless := false
 var buildings: Dictionary = {}
 var nodes: Array = []
 var enemies: Array = []
+var spawn_queue: Array = []
 var projectiles: Array = []
 var floaters: Array = []
 var particles: Array = []
@@ -99,7 +100,7 @@ func _ready() -> void:
 	_load_game()
 	_recompute_flow()
 	if phase == "BATTLE" and wave == 0:
-		_advance_wave()
+		_toast("准备时间 - 先建造防御，第一波随后到来")
 	queue_redraw()
 
 func _load_textures() -> void:
@@ -222,6 +223,7 @@ func _update_camera(delta: float) -> void:
 
 func _simulate(delta: float) -> void:
 	if phase == "BATTLE":
+		_update_spawns(delta)
 		_update_enemies(delta)
 		_tower_fire(delta)
 	for p in projectiles:
@@ -324,14 +326,34 @@ func _destroy_building(cell: Vector2i) -> void:
 	_add_float("防线缺口", c, Color("#ff8d86"))
 
 func _spawn_wave(w: int) -> void:
-	# Two teams enter from the middle of the left edge as horizontal lines.
-	for team in 2:
-		var y := 14.0 if team == 0 else 16.0
-		for i in 15:
-			var c := Vector2(float(i), y)
-			_spawn_enemy_at(c, _wave_kind(w, i), w)
+	# Queue the wave so monsters stream out of the left edge instead of all
+	# appearing at once. The two teams stay on horizontal lines flanking the axis.
+	spawn_queue.clear()
+	var delay := 0.0
+	for i in 15:
+		for team in 2:
+			var y := 14.0 if team == 0 else 16.0
+			spawn_queue.append({
+				"pos": Vector2(0.0, y),
+				"kind": _wave_kind(w, i),
+				"wave": w,
+				"delay": delay,
+			})
+			delay += 1.0
 	if w == WIN_WAVES:
-		_spawn_enemy_at(Vector2(0.0, 15.0), "boss", w)
+		spawn_queue.append({"pos": Vector2(0.0, 15.0), "kind": "boss", "wave": w, "delay": delay})
+
+func _update_spawns(delta: float) -> void:
+	if spawn_queue.is_empty():
+		return
+	var remaining := []
+	for item in spawn_queue:
+		item.delay -= delta
+		if item.delay <= 0.0:
+			_spawn_enemy_at(item.pos, item.kind, item.wave)
+		else:
+			remaining.append(item)
+	spawn_queue = remaining
 
 func _wave_kind(w: int, i: int) -> String:
 	var r := rng.randi_range(0, 99)
@@ -443,7 +465,7 @@ func _advance_wave() -> void:
 	_save_game()
 
 func _check_victory() -> void:
-	if phase == "BATTLE" and wave >= WIN_WAVES and not victory_reached and enemies.is_empty():
+	if phase == "BATTLE" and wave >= WIN_WAVES and not victory_reached and enemies.is_empty() and spawn_queue.is_empty():
 		phase = "VICTORY"
 		paused = true
 		victory_reached = true
@@ -578,6 +600,7 @@ func _reset_game() -> void:
 	_init_buildings()
 	_init_resources()
 	enemies.clear()
+	spawn_queue.clear()
 	projectiles.clear()
 	floaters.clear()
 	particles.clear()
@@ -599,9 +622,8 @@ func _reset_game() -> void:
 	toast_life = 0.0
 	hover_cell = Vector2i(-1, -1)
 	_recompute_flow()
-	_advance_wave()
 	_save_game()
-	_toast("新游戏开始")
+	_toast("新游戏开始 - 准备时间 60 秒")
 
 func _click_cell(cell: Vector2i) -> void:
 	if cell.x < 0 or cell.y < 0 or cell.x >= COLS or cell.y >= ROWS:
@@ -938,8 +960,9 @@ func _draw_hud() -> void:
 		x += 158
 
 	var cx := vs.x * 0.5
-	draw_string(font, Vector2(cx - 130, 34), "第 %02d 波" % wave, HORIZONTAL_ALIGNMENT_CENTER, 260, 24, Color("#f4d38b"))
-	var timer_label := "下一波" if wave < WIN_WAVES or victory_reached else "本波进行中"
+	var wave_title := "准备阶段" if wave == 0 else "第 %02d 波" % wave
+	draw_string(font, Vector2(cx - 130, 34), wave_title, HORIZONTAL_ALIGNMENT_CENTER, 260, 24, Color("#f4d38b"))
+	var timer_label := "准备时间" if wave == 0 else ("下一波" if wave < WIN_WAVES or victory_reached else "本波进行中")
 	draw_string(font, Vector2(cx - 130, 54), timer_label, HORIZONTAL_ALIGNMENT_CENTER, 260, 13, Color("#6fd2a8"))
 	var frac: float = clampf(wave_time / 60.0, 0.0, 1.0)
 	draw_rect(Rect2(cx - 130, 62, 260, 8), Color("#2a2342"))
@@ -1066,9 +1089,13 @@ func _save_game() -> void:
 		"day": day,
 		"phase": phase,
 		"wave_time": wave_time,
+		"spawn_queue": [],
 		"nodes": [],
 		"buildings": [],
 	}
+	for item in spawn_queue:
+		data.spawn_queue.append({"x": item.pos.x, "y": item.pos.y, "kind": item.kind,
+			"wave": item.wave, "delay": item.delay})
 	for n in nodes:
 		data.nodes.append({"x": n.cell.x, "y": n.cell.y, "kind": n.kind, "amount": n.amount})
 	for c in buildings:
@@ -1149,6 +1176,20 @@ func _load_game() -> void:
 	else:
 		victory_reached = (phase == "VICTORY")
 	wave_time = _safe_float(parsed.get("wave_time", parsed.get("phase_time", wave_time)), wave_time)
+	var sq = parsed.get("spawn_queue", [])
+	if parsed.has("spawn_queue") and typeof(sq) == TYPE_ARRAY:
+		spawn_queue = []
+		for item in sq:
+			if typeof(item) != TYPE_DICTIONARY:
+				continue
+			spawn_queue.append({
+				"pos": Vector2(_safe_float(item.get("x", 0.0), 0.0), _safe_float(item.get("y", 0.0), 0.0)),
+				"kind": str(item.get("kind", "walker")),
+				"wave": _safe_int(item.get("wave", wave), wave),
+				"delay": _safe_float(item.get("delay", 0.0), 0.0),
+			})
+	else:
+		spawn_queue.clear()
 	var nd = parsed.get("nodes", [])
 	if parsed.has("nodes") and typeof(nd) == TYPE_ARRAY:
 		nodes = []
