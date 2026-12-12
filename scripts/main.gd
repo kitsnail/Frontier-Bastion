@@ -1,182 +1,890 @@
 extends Node2D
+## Frontier Bastion - MVP gameplay, HUD, feedback and polish.
 
+# ------------------------------------------------------------------ constants
 const COLS := 40
 const ROWS := 30
 const TILE := 32
 const MAP_SIZE := Vector2(COLS * TILE, ROWS * TILE)
-const HUD_H := 96
+const HUD_H := 104
+const SAVE_PATH := "user://frontier_save.json"
+const TEX_DIR := "res://assets/generated/"
+
+const BUILD_NAMES := ["MOVE", "WOOD WALL", "STONE WALL", "ARROW TOWER", "CANNON TOWER", "SLOW TOWER"]
+const BUILD_KINDS := ["", "WALL_WOOD", "WALL_STONE", "ARROW", "CANNON", "SLOW"]
+const BUILD_ICONS := ["", "wall_wood", "wall_stone", "tower_arrow", "tower_cannon", "tower_slow"]
+const BUILD_COSTS := [{}, {"wood": 12}, {"stone": 16}, {"wood": 25, "metal": 8}, {"stone": 30, "metal": 18}, {"stone": 20, "metal": 22}]
+
+const UPGRADE_IDS := ["wall_tier", "tower_damage", "tower_range", "gather_speed", "outpost_capacity", "repair_speed"]
+const UPGRADE_NAMES := ["WALL TIER", "TOWER DAMAGE", "TOWER RANGE", "GATHER SPEED", "OUTPOST CAP", "REPAIR SPEED"]
+const UPGRADE_BASE := {
+	"wall_tier": {"stone": 25},
+	"tower_damage": {"wood": 20, "metal": 10},
+	"tower_range": {"wood": 20, "metal": 10},
+	"gather_speed": {"wood": 18, "stone": 10},
+	"outpost_capacity": {"stone": 25, "metal": 12},
+	"repair_speed": {"wood": 16, "stone": 12},
+}
+const UPGRADE_MAX := {"wall_tier": 3, "tower_damage": 5, "tower_range": 5, "gather_speed": 5, "outpost_capacity": 5, "repair_speed": 5}
+
+const RES_COLORS := {"wood": Color("#c98a5a"), "stone": Color("#a8a6ad"), "metal": Color("#8fd0e8")}
+const RES_ICONS := {"wood": "tree", "stone": "rock", "metal": "berry"}
+const KIND_ICONS := {
+	"HQ": "hq", "OUTPOST": "outpost", "WALL_WOOD": "wall_wood", "WALL_STONE": "wall_stone",
+	"ARROW": "tower_arrow", "CANNON": "tower_cannon", "SLOW": "tower_slow",
+}
+const ENEMY_ICONS := {"walker": "walker", "fast": "fast", "breaker": "breaker"}
+
+# ---------------------------------------------------------------------- state
 var rng := RandomNumberGenerator.new()
-var grid: Array = []
+var font: Font
+var tex: Dictionary = {}
+var sfx: Dictionary = {}
+var audio_pool: Array = []
+var audio_idx := 0
+var headless := false
+
 var buildings: Dictionary = {}
-var resources := {"wood": 90, "stone": 70, "metal": 35}
-var upgrades := {"wall_tier": 1, "tower_damage": 0, "tower_range": 0, "gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0}
 var nodes: Array = []
 var enemies: Array = []
 var projectiles: Array = []
 var floaters: Array = []
+var particles: Array = []
+var flow: Array = []
+
+var resources := {"wood": 90, "stone": 70, "metal": 35}
+var upgrades := {"wall_tier": 1, "tower_damage": 0, "tower_range": 0, "gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0}
+
 var player := Vector2(19.5, 16.0)
+var cam := Vector2(20.0, 15.0)
+var move_target := Vector2(-1, -1)
 var hq_cell := Vector2i(20, 15)
 var outpost_cell := Vector2i(7, 23)
+
 var phase := "DAY"
 var day := 1
 var phase_time := 30.0
 var paused := false
-var selected_build := 1
-var target := Vector2(-1, -1)
+var selected_build := 0
 var wave := 0
 var shake := 0.0
-var font: Font
 
+var hover_cell := Vector2i(-1, -1)
+var build_buttons: Array = []
+var upgrade_buttons: Array = []
+var show_upgrades := true
+var toast := ""
+var toast_life := 0.0
+
+# ------------------------------------------------------------------- lifecycle
 func _ready() -> void:
- rng.randomize(); font = ThemeDB.fallback_font
- _init_grid(); _init_buildings(); _init_resources(); _load_game()
- queue_redraw()
+	rng.randomize()
+	font = ThemeDB.fallback_font
+	headless = DisplayServer.get_name() == "headless"
+	_load_textures()
+	_init_buildings()
+	_init_resources()
+	_init_audio()
+	_load_game()
+	_recompute_flow()
+	queue_redraw()
 
-func _init_grid() -> void:
- grid.clear()
- for y in ROWS:
-  var row := []
-  for x in COLS: row.append(0)
-  grid.append(row)
+func _load_textures() -> void:
+	for name in ["terrain", "hq", "outpost", "wall_wood", "wall_stone", "tower_arrow", "tower_cannon",
+			"tower_slow", "tree", "rock", "berry", "walker", "fast", "breaker", "arrow"]:
+		var path: String = TEX_DIR + str(name) + ".png"
+		if not FileAccess.file_exists(path):
+			continue
+		var img := Image.load_from_file(path)
+		if img != null:
+			tex[name] = ImageTexture.create_from_image(img)
 
 func _init_buildings() -> void:
- buildings[hq_cell] = {"kind":"HQ", "hp":1000.0, "max":1000.0}
- buildings[outpost_cell] = {"kind":"OUTPOST", "hp":350.0, "max":350.0}
+	buildings = {
+		hq_cell: {"kind": "HQ", "hp": 1000.0, "max": 1000.0},
+		outpost_cell: {"kind": "OUTPOST", "hp": 350.0, "max": 350.0},
+	}
 
 func _init_resources() -> void:
- nodes.clear()
- for p in [Vector2i(5,5),Vector2i(11,8),Vector2i(31,6),Vector2i(35,20),Vector2i(5,24),Vector2i(14,25),Vector2i(28,24)]:
-  var kind = ["wood","stone","metal"][nodes.size() % 3]
-  nodes.append({"cell":p,"kind":kind,"amount":100})
+	nodes = []
+	var kinds := ["wood", "stone", "metal"]
+	for i in [Vector2i(5, 5), Vector2i(11, 8), Vector2i(31, 6), Vector2i(35, 20), Vector2i(5, 24), Vector2i(14, 25), Vector2i(28, 24)]:
+		nodes.append({"cell": i, "kind": kinds[nodes.size() % 3], "amount": 100})
 
+func _init_audio() -> void:
+	if headless:
+		return
+	sfx["chop"] = _make_cue([[300.0, 0.05], [190.0, 0.05]], 0.5, "noise")
+	sfx["mine"] = _make_cue([[520.0, 0.04], [380.0, 0.06]], 0.45, "square")
+	sfx["build"] = _make_cue([[260.0, 0.06], [390.0, 0.09]], 0.5, "tone")
+	sfx["shoot"] = _make_cue([[720.0, 0.05]], 0.35, "tone")
+	sfx["hit"] = _make_cue([[140.0, 0.08], [90.0, 0.09]], 0.55, "noise")
+	sfx["upgrade"] = _make_cue([[440.0, 0.06], [660.0, 0.06], [880.0, 0.12]], 0.4, "tone")
+	sfx["wave"] = _make_cue([[140.0, 0.25], [110.0, 0.35]], 0.6, "tone")
+	for i in 12:
+		var p := AudioStreamPlayer.new()
+		add_child(p)
+		audio_pool.append(p)
+
+func _make_cue(segs: Array, vol: float, kind: String) -> AudioStreamWAV:
+	var rate := 22050
+	var total := 0.0
+	for s in segs:
+		total += s[1]
+	var n := int(rate * total)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var i := 0
+	for s in segs:
+		var f: float = s[0]
+		var count := int(rate * s[1])
+		for k in count:
+			if i >= n:
+				break
+			var t := float(k) / rate
+			var env := exp(-t * 9.0) * (1.0 - exp(-t * 500.0))
+			var v := sin(TAU * f * t)
+			if kind == "noise":
+				v = rng.randf_range(-1.0, 1.0) * 0.6 + v * 0.4
+			elif kind == "square":
+				v = signf(v)
+			else:
+				v += 0.35 * sin(TAU * f * 2.0 * t)
+			data.encode_s16(i * 2, int(clampf(v * env * vol, -1.0, 1.0) * 32767.0))
+			i += 1
+	var st := AudioStreamWAV.new()
+	st.format = AudioStreamWAV.FORMAT_16_BITS
+	st.mix_rate = rate
+	st.stereo = false
+	st.data = data
+	return st
+
+func _play(name: String, pitch := 1.0) -> void:
+	if headless or audio_pool.is_empty() or not sfx.has(name):
+		return
+	var p: AudioStreamPlayer = audio_pool[audio_idx]
+	audio_idx = (audio_idx + 1) % audio_pool.size()
+	p.stream = sfx[name]
+	p.pitch_scale = pitch
+	p.play()
+
+# ------------------------------------------------------------------ main loop
 func _process(delta: float) -> void:
- if not paused:
-  phase_time -= delta; _simulate(delta)
-  if phase_time <= 0.0: _switch_phase()
- queue_redraw()
+	if not paused and (phase == "DAY" or phase == "NIGHT"):
+		phase_time -= delta
+		_move_player(delta)
+		_simulate(delta)
+		if phase_time <= 0.0:
+			_switch_phase()
+	_update_particles(delta)
+	_update_camera(delta)
+	shake = maxf(0.0, shake - delta * 26.0)
+	toast_life = maxf(0.0, toast_life - delta)
+	queue_redraw()
+
+func _move_player(delta: float) -> void:
+	var v := Vector2.ZERO
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		v.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		v.x += 1.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		v.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		v.y += 1.0
+	if v != Vector2.ZERO:
+		move_target = Vector2(-1, -1)
+		player += v.normalized() * delta * 6.0
+	elif move_target.x >= 0.0:
+		var d := move_target - player
+		if d.length() < 0.06:
+			move_target = Vector2(-1, -1)
+		else:
+			player += d.normalized() * minf(d.length(), delta * 6.0)
+	player.x = clampf(player.x, 0.5, COLS - 0.5)
+	player.y = clampf(player.y, 0.5, ROWS - 0.5)
+
+func _update_camera(delta: float) -> void:
+	cam = cam.lerp(player, minf(1.0, delta * 6.0))
 
 func _simulate(delta: float) -> void:
- if phase == "NIGHT":
-  if enemies.size() < 8 + day * 3 and rng.randf() < delta * 0.7: _spawn_enemy()
-  for e in enemies:
-   var pos: Vector2 = e.pos
-   var d := pos.distance_to(Vector2(hq_cell) + Vector2(0.5,0.5))
-   if d < 1.15:
-    buildings[hq_cell].hp -= e.damage * delta
-   else:
-    var dir := (Vector2(hq_cell)+Vector2(0.5,0.5)-pos).normalized()
-    e.pos += dir * e.speed * delta
-  _tower_fire(delta)
-  if buildings[hq_cell].hp <= 0: buildings[hq_cell].hp = 0; phase = "DEFEAT"; paused = true
- for p in projectiles:
-  p.pos += p.vel * delta
-  p.life -= delta
-  for e in enemies:
-   if p.pos.distance_to(e.pos) < 0.35: e.hp -= p.damage; p.life = 0; shake = 3.0
- projectiles = projectiles.filter(func(p): return p.life > 0)
- enemies = enemies.filter(func(e): return e.hp > 0)
- for f in floaters: f.life -= delta; f.pos.y -= delta * 0.35
- floaters = floaters.filter(func(f): return f.life > 0)
- shake = maxf(0.0, shake - delta * 8.0)
+	if phase == "NIGHT":
+		if enemies.size() < 24 + day * 6 and enemies.size() < 400 and rng.randf() < delta * (0.7 + day * 0.05):
+			_spawn_enemy()
+		_update_enemies(delta)
+		_tower_fire(delta)
+	for p in projectiles:
+		p.pos += p.vel * delta
+		p.life -= delta
+		for e in enemies:
+			if p.pos.distance_to(e.pos) < 0.38:
+				e.hp -= p.damage
+				if p.get("slow", 0.0) > 0.0:
+					e.slow = 2.0
+				p.life = 0.0
+				shake = maxf(shake, 2.5)
+				_burst(p.pos, Color("#ffd08a"), 5, 3.0)
+				break
+	projectiles = projectiles.filter(func(p): return p.life > 0.0)
+	for e in enemies:
+		if e.hp <= 0.0:
+			_burst(e.pos, Color("#d85f62"), 12, 5.0)
+	enemies = enemies.filter(func(e): return e.hp > 0.0)
+	for f in floaters:
+		f.life -= delta
+		f.pos.y -= delta * 0.45
+	floaters = floaters.filter(func(f): return f.life > 0.0)
+	if buildings[hq_cell].hp <= 0.0:
+		buildings[hq_cell].hp = 0.0
+		if phase != "DEFEAT":
+			phase = "DEFEAT"
+			paused = true
+			shake = 12.0
+			_toast("HQ DESTROYED")
 
-func _switch_phase() -> void:
- if phase == "DAY":
-  phase = "NIGHT"; phase_time = 45.0; wave += 1
-  _add_float("WAVE %d" % wave, Vector2(20, 3), Color("#ffb45b"))
- else:
-  phase = "DAY"; day += 1; phase_time = 30.0
-  for n in nodes: n.amount = 100
-  _save_game()
+func _update_enemies(delta: float) -> void:
+	var hq_center := Vector2(hq_cell) + Vector2(0.5, 0.5)
+	for e in enemies:
+		var cell := Vector2i(floor(e.pos.x), floor(e.pos.y))
+		if e.get("slow", 0.0) > 0.0:
+			e.slow = e.slow - delta
+		var spd: float = e.speed * (0.45 if e.get("slow", 0.0) > 0.0 else 1.0)
+		var blocker := _blocking_building(cell)
+		if blocker.x >= 0:
+			var b: Dictionary = buildings[blocker]
+			b.hp -= e.damage * delta
+			if rng.randf() < delta * 8.0:
+				_burst(Vector2(blocker) + Vector2(0.5, 0.5), Color("#ffb36a"), 3, 2.5)
+			if b.hp <= 0.0:
+				_destroy_building(blocker)
+			continue
+		if e.pos.distance_to(hq_center) < 1.1:
+			buildings[hq_cell].hp -= e.damage * delta
+			if rng.randf() < delta * 6.0:
+				_burst(hq_center, Color("#ff8d86"), 4, 3.0)
+			continue
+		var step := _next_step(cell)
+		var dest := hq_center
+		if step.x >= 0:
+			dest = Vector2(step) + Vector2(0.5, 0.5)
+		e.pos += (dest - e.pos).normalized() * spd * delta
+
+## Adjacent building that lies between the cell and the HQ (i.e. blocks the path).
+func _blocking_building(cell: Vector2i) -> Vector2i:
+	var best := Vector2i(-1, -1)
+	var best_d := (cell - hq_cell).length_squared()
+	for n in [Vector2i(cell.x + 1, cell.y), Vector2i(cell.x - 1, cell.y), Vector2i(cell.x, cell.y + 1), Vector2i(cell.x, cell.y - 1)]:
+		if not buildings.has(n):
+			continue
+		var b: Dictionary = buildings[n]
+		if b.kind == "HQ":
+			continue
+		var d: int = (n - hq_cell).length_squared()
+		if d < best_d:
+			best_d = d
+			best = n
+	return best
+
+## Lowest flow-field neighbour; (-1,-1) when the enemy is fully blocked.
+func _next_step(cell: Vector2i) -> Vector2i:
+	if cell.x < 0 or cell.y < 0 or cell.x >= COLS or cell.y >= ROWS:
+		return Vector2i(-1, -1)
+	var here: int = flow[cell.y][cell.x]
+	var best := Vector2i(-1, -1)
+	var best_v: int = here if here >= 0 else 1 << 30
+	for n in [Vector2i(cell.x + 1, cell.y), Vector2i(cell.x - 1, cell.y), Vector2i(cell.x, cell.y + 1), Vector2i(cell.x, cell.y - 1)]:
+		if n.x < 0 or n.y < 0 or n.x >= COLS or n.y >= ROWS:
+			continue
+		var v: int = flow[n.y][n.x]
+		if v >= 0 and v < best_v:
+			best_v = v
+			best = n
+	return best
+
+func _destroy_building(cell: Vector2i) -> void:
+	if not buildings.has(cell):
+		return
+	var c := Vector2(cell) + Vector2(0.5, 0.5)
+	buildings.erase(cell)
+	_recompute_flow()
+	_burst(c, Color("#ffb36a"), 14, 5.0)
+	shake = maxf(shake, 5.0)
+	_play("hit")
+	_add_float("BREACH", c, Color("#ff8d86"))
 
 func _spawn_enemy() -> void:
- var side := rng.randi_range(0,3); var c := Vector2(rng.randi_range(1,COLS-2), rng.randi_range(1,ROWS-2))
- if side == 0: c = Vector2(rng.randi_range(0,COLS-1), 0)
- elif side == 1: c = Vector2(rng.randi_range(0,COLS-1), ROWS-1)
- elif side == 2: c = Vector2(0, rng.randi_range(0,ROWS-1))
- else: c = Vector2(COLS-1, rng.randi_range(0,ROWS-1))
- var kind = ["walker","fast","breaker"][rng.randi_range(0,2)]
- enemies.append({"pos":c+Vector2(0.5,0.5),"hp":30.0+day*8,"damage":8.0+day,"speed":0.7 if kind=="walker" else (1.25 if kind=="fast" else 0.45),"kind":kind})
+	var c := Vector2.ZERO
+	match rng.randi_range(0, 3):
+		0: c = Vector2(rng.randi_range(0, COLS - 1), 0)
+		1: c = Vector2(rng.randi_range(0, COLS - 1), ROWS - 1)
+		2: c = Vector2(0, rng.randi_range(0, ROWS - 1))
+		_: c = Vector2(COLS - 1, rng.randi_range(0, ROWS - 1))
+	var kind: String = ["walker", "fast", "breaker"][rng.randi_range(0, 2)]
+	var hp := 30.0 + day * 8.0
+	if kind == "breaker":
+		hp *= 1.6
+	elif kind == "fast":
+		hp *= 0.75
+	enemies.append({
+		"pos": c + Vector2(0.5, 0.5),
+		"hp": hp,
+		"max": hp,
+		"damage": 8.0 + day,
+		"speed": 0.7 if kind == "walker" else (1.3 if kind == "fast" else 0.45),
+		"kind": kind,
+		"slow": 0.0,
+	})
 
 func _tower_fire(delta: float) -> void:
- for cell in buildings:
-  var b = buildings[cell]
-  if not (b.kind in ["ARROW","CANNON","SLOW"]): continue
-  b.cool = maxf(0.0, float(b.get("cool",0.0))) - delta
-  if b.cool > 0: continue
-  var range = 5.0 + upgrades.tower_range
-  var best = null; var dist := 999.0
-  for e in enemies:
-   var d: float = (Vector2(cell)+Vector2(0.5,0.5)).distance_to(e.pos)
-   if d < range and d < dist: best=e; dist=d
-  if best != null:
-   var origin := Vector2(cell)+Vector2(0.5,0.5); var vel = (best.pos-origin).normalized()*8.0
-   projectiles.append({"pos":origin,"vel":vel,"damage":(12.0+upgrades.tower_damage*4.0)*(2.0 if b.kind=="CANNON" else 1.0),"life":2.0})
-   b.cool = 0.7 if b.kind=="ARROW" else 1.2
+	for cell in buildings:
+		var b: Dictionary = buildings[cell]
+		if not (b.kind in ["ARROW", "CANNON", "SLOW"]):
+			continue
+		b.cool = maxf(0.0, float(b.get("cool", 0.0)) - delta)
+		if b.cool > 0.0:
+			continue
+		var origin := Vector2(cell) + Vector2(0.5, 0.5)
+		var reach: float = 5.0 + float(upgrades.tower_range)
+		var best = null
+		var best_d := 1e9
+		for e in enemies:
+			var d: float = origin.distance_to(e.pos)
+			if d < reach and d < best_d:
+				best = e
+				best_d = d
+		if best == null:
+			continue
+		var dmg: float = 12.0 + float(upgrades.tower_damage) * 4.0
+		var slow := 0.0
+		if b.kind == "CANNON":
+			dmg *= 2.2
+			b.cool = 1.1
+		elif b.kind == "SLOW":
+			dmg *= 0.6
+			slow = 2.0
+			b.cool = 0.9
+		else:
+			b.cool = 0.55
+		projectiles.append({"pos": origin, "vel": (best.pos - origin).normalized() * 9.0, "damage": dmg, "life": 2.0, "slow": slow})
+		_play("shoot", 0.9 + rng.randf() * 0.3)
 
+func _recompute_flow() -> void:
+	flow = []
+	for y in ROWS:
+		var row := []
+		for x in COLS:
+			row.append(-1)
+		flow.append(row)
+	flow[hq_cell.y][hq_cell.x] = 0
+	var queue: Array = [hq_cell]
+	var head := 0
+	while head < queue.size():
+		var c: Vector2i = queue[head]
+		head += 1
+		for n in [Vector2i(c.x + 1, c.y), Vector2i(c.x - 1, c.y), Vector2i(c.x, c.y + 1), Vector2i(c.x, c.y - 1)]:
+			if n.x < 0 or n.y < 0 or n.x >= COLS or n.y >= ROWS:
+				continue
+			if flow[n.y][n.x] >= 0 or buildings.has(n):
+				continue
+			flow[n.y][n.x] = flow[c.y][c.x] + 1
+			queue.append(n)
+
+func _switch_phase() -> void:
+	if phase == "DAY":
+		phase = "NIGHT"
+		phase_time = 45.0
+		wave += 1
+		_toast("WAVE %02d - HOLD THE LINE" % wave)
+		_play("wave")
+		shake = 6.0
+	else:
+		phase = "DAY"
+		day += 1
+		phase_time = 30.0
+		for n in nodes:
+			n.amount = 100
+		var bonus: int = 5 + int(upgrades.outpost_capacity) * 3
+		resources.metal += bonus
+		_add_float("+%d METAL" % bonus, Vector2(outpost_cell) + Vector2(0.5, 0.5), Color("#8fd0e8"))
+		_toast("DAWN %02d" % day)
+		_save_game()
+
+# ------------------------------------------------------------------- effects
+func _burst(pos: Vector2, color: Color, count: int, speed: float) -> void:
+	for i in count:
+		var a := rng.randf() * TAU
+		var s := speed * (0.4 + rng.randf())
+		particles.append({
+			"pos": pos, "vel": Vector2(cos(a), sin(a)) * s, "life": 0.4 + rng.randf() * 0.4,
+			"max": 0.8, "color": color, "size": 2.0 + rng.randf() * 2.5,
+		})
+	if particles.size() > 900:
+		particles = particles.slice(particles.size() - 900)
+
+func _update_particles(delta: float) -> void:
+	for p in particles:
+		p.life -= delta
+		p.pos += p.vel * delta
+		p.vel *= 0.92
+	particles = particles.filter(func(p): return p.life > 0.0)
+
+func _add_float(text: String, pos: Vector2, color: Color) -> void:
+	floaters.append({"text": text, "pos": pos, "color": color, "life": 1.8})
+
+func _toast(text: String) -> void:
+	toast = text
+	toast_life = 2.6
+
+# -------------------------------------------------------------------- input
 func _unhandled_input(event: InputEvent) -> void:
- if event is InputEventKey and event.pressed:
-  if event.keycode == KEY_SPACE: paused = not paused
-  elif event.keycode == KEY_ESCAPE: _save_game(); get_tree().quit()
-  elif event.keycode >= KEY_1 and event.keycode <= KEY_4: selected_build = event.keycode - KEY_0
-  elif event.keycode == KEY_F5: _save_game()
-  elif event.keycode == KEY_F9: _load_game()
- if event is InputEventMouseButton and event.pressed:
-  var c := _mouse_cell(event.position)
-  if event.button_index == MOUSE_BUTTON_RIGHT: target = Vector2(-1,-1)
-  elif event.button_index == MOUSE_BUTTON_LEFT: _click_cell(c)
- if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-  _click_cell(_mouse_cell(event.position))
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_SPACE:
+			paused = not paused
+		elif event.keycode == KEY_ESCAPE:
+			_save_game()
+			get_tree().quit()
+		elif event.keycode == KEY_F5:
+			_save_game()
+			_toast("SAVED")
+		elif event.keycode == KEY_F9:
+			_load_game()
+			_recompute_flow()
+			_toast("LOADED")
+		elif event.keycode == KEY_U:
+			show_upgrades = not show_upgrades
+		elif event.keycode == KEY_R:
+			_repair_nearest()
+		elif event.keycode >= KEY_1 and event.keycode <= KEY_6:
+			selected_build = event.keycode - KEY_1
+	if event is InputEventMouseMotion:
+		hover_cell = _mouse_cell(event.position)
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and selected_build > 0:
+			_try_place(hover_cell)
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			selected_build = 0
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			_on_left_click(event.position)
 
-func _click_cell(c: Vector2i) -> void:
- if c.x<0 or c.y<0 or c.x>=COLS or c.y>=ROWS: return
- for n in nodes:
-  if n.cell == c and n.amount > 0:
-   var gain = 5 + upgrades.gather_speed*2; n.amount -= gain; resources[n.kind] += gain; _add_float("+%d %s" % [gain,n.kind], Vector2(c)+Vector2(0.5,0.5), Color("#ffd98a")); return
- if selected_build == 0: target = Vector2(c)+Vector2(0.5,0.5); return
- if buildings.has(c): return
- var kind = ["WALL_WOOD","WALL_STONE","ARROW","CANNON"][clampi(selected_build-1,0,3)]
- var cost = {"WALL_WOOD":{"wood":12},"WALL_STONE":{"stone":15},"ARROW":{"wood":25,"metal":8},"CANNON":{"stone":30,"metal":18}}[kind]
- for k in cost: if resources[k] < cost[k]: return
- for k in cost: resources[k] -= cost[k]
- buildings[c] = {"kind":kind,"hp":150.0 if "WALL" in kind else 100.0,"max":150.0 if "WALL" in kind else 100.0,"cool":0.0}
- _add_float("BUILT %s" % kind, Vector2(c)+Vector2(0.5,0.5), Color("#9fe3b1"))
+func _on_left_click(pos: Vector2) -> void:
+	for b in upgrade_buttons:
+		if b.rect.has_point(pos):
+			_buy_upgrade(b.id)
+			return
+	for b in build_buttons:
+		if b.rect.has_point(pos):
+			selected_build = b.index
+			return
+	_click_cell(_mouse_cell(pos))
 
-func _mouse_cell(pos: Vector2) -> Vector2i: return Vector2i(floor(pos.x/TILE), floor((pos.y-HUD_H)/TILE))
-func _add_float(text:String, pos:Vector2, color:Color) -> void: floaters.append({"text":text,"pos":pos,"color":color,"life":2.0})
+func _click_cell(cell: Vector2i) -> void:
+	if cell.x < 0 or cell.y < 0 or cell.x >= COLS or cell.y >= ROWS:
+		return
+	for n in nodes:
+		if n.cell == cell and n.amount > 0:
+			var g: int = mini(n.amount, 5 + upgrades.gather_speed * 2)
+			n.amount -= g
+			resources[n.kind] += g
+			_add_float("+%d %s" % [g, n.kind.to_upper()], Vector2(cell) + Vector2(0.5, 0.4), RES_COLORS[n.kind])
+			_burst(Vector2(cell) + Vector2(0.5, 0.5), RES_COLORS[n.kind], 8, 3.5)
+			_play("chop" if n.kind == "wood" else "mine")
+			return
+	if selected_build > 0:
+		_try_place(cell)
+		return
+	if buildings.has(cell):
+		_repair(cell)
+		return
+	move_target = Vector2(cell) + Vector2(0.5, 0.5)
+
+func _can_afford(cost: Dictionary) -> bool:
+	for k in cost:
+		if resources[k] < cost[k]:
+			return false
+	return true
+
+func _try_place(cell: Vector2i) -> void:
+	if cell.x < 0 or cell.y < 0 or cell.x >= COLS or cell.y >= ROWS:
+		return
+	if buildings.has(cell):
+		return
+	for n in nodes:
+		if n.cell == cell:
+			return
+	var kind: String = BUILD_KINDS[selected_build]
+	var cost: Dictionary = BUILD_COSTS[selected_build]
+	if not _can_afford(cost):
+		_toast("NOT ENOUGH RESOURCES")
+		return
+	for k in cost:
+		resources[k] -= cost[k]
+	var hp := 100.0
+	if kind == "WALL_WOOD":
+		hp = 150.0 + (upgrades.wall_tier - 1) * 60.0
+	elif kind == "WALL_STONE":
+		hp = 220.0 + (upgrades.wall_tier - 1) * 90.0
+	elif kind == "CANNON":
+		hp = 120.0
+	buildings[cell] = {"kind": kind, "hp": hp, "max": hp, "cool": 0.0}
+	_recompute_flow()
+	_add_float("BUILT", Vector2(cell) + Vector2(0.5, 0.4), Color("#9fe3b1"))
+	_burst(Vector2(cell) + Vector2(0.5, 0.5), Color("#c9b48a"), 8, 3.0)
+	_play("build")
+
+func _repair(cell: Vector2i) -> void:
+	var b: Dictionary = buildings[cell]
+	if b.hp >= b.max:
+		_add_float("INTACT", Vector2(cell) + Vector2(0.5, 0.4), Color("#9a8fc0"))
+		return
+	if resources.stone < 10:
+		_toast("NEED STONE TO REPAIR")
+		return
+	resources.stone -= 10
+	var heal: float = 40.0 + float(upgrades.repair_speed) * 25.0
+	b.hp = minf(b.max, b.hp + heal)
+	_add_float("+%d REPAIR" % int(heal), Vector2(cell) + Vector2(0.5, 0.4), Color("#9fe3b1"))
+	_burst(Vector2(cell) + Vector2(0.5, 0.5), Color("#9fe3b1"), 5, 2.5)
+	_play("build", 1.2)
+
+func _repair_nearest() -> void:
+	var best := Vector2i(-1, -1)
+	var best_d := 1e9
+	for cell in buildings:
+		var b: Dictionary = buildings[cell]
+		if b.hp >= b.max:
+			continue
+		var d: float = Vector2(cell).distance_squared_to(player)
+		if d < best_d:
+			best_d = d
+			best = cell
+	if best.x >= 0:
+		_repair(best)
+	else:
+		_toast("NOTHING TO REPAIR")
+
+func _upgrade_cost(id: String) -> Dictionary:
+	var out := {}
+	var level: int = int(upgrades[id]) + 1
+	for k in UPGRADE_BASE[id]:
+		out[k] = int(UPGRADE_BASE[id][k] * level)
+	return out
+
+func _buy_upgrade(id: String) -> void:
+	var label: String = UPGRADE_NAMES[UPGRADE_IDS.find(id)]
+	if upgrades[id] >= UPGRADE_MAX[id]:
+		_toast("%s MAXED" % label)
+		return
+	var cost := _upgrade_cost(id)
+	if not _can_afford(cost):
+		_toast("NOT ENOUGH RESOURCES")
+		return
+	for k in cost:
+		resources[k] -= cost[k]
+	upgrades[id] += 1
+	_play("upgrade")
+	shake = maxf(shake, 4.0)
+	_add_float("%s LV%d" % [label, upgrades[id]], Vector2(hq_cell) + Vector2(0.5, -0.3), Color("#ffe39a"))
+	_burst(Vector2(hq_cell) + Vector2(0.5, 0.5), Color("#ffe39a"), 16, 6.0)
+
+# --------------------------------------------------------------- coordinates
+func _view_size() -> Vector2:
+	return get_viewport_rect().size
+
+func _world_offset() -> Vector2:
+	var vs := _view_size()
+	var vc := Vector2(vs.x * 0.5, HUD_H + (vs.y - HUD_H) * 0.5)
+	var c := cam
+	if MAP_SIZE.x <= vs.x:
+		c.x = MAP_SIZE.x * 0.5
+	else:
+		c.x = clampf(c.x, vc.x, MAP_SIZE.x - vs.x + vc.x)
+	var half_h := (vs.y - HUD_H) * 0.5
+	if MAP_SIZE.y <= vs.y - HUD_H:
+		c.y = MAP_SIZE.y * 0.5
+	else:
+		c.y = clampf(c.y, half_h, MAP_SIZE.y - half_h)
+	var sh := Vector2(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0)) * shake
+	return Vector2(vc.x - c.x, vc.y - c.y) + sh
+
+func _mouse_cell(pos: Vector2) -> Vector2i:
+	var world := pos - _world_offset()
+	return Vector2i(floor(world.x / TILE), floor(world.y / TILE))
+
+func _center(cell: Vector2i) -> Vector2:
+	return Vector2(cell) + Vector2(0.5, 0.5)
+
+# ------------------------------------------------------------------- drawing
+func _blit(name: String, rect: Rect2, tint := Color.WHITE) -> void:
+	if tex.has(name):
+		draw_texture_rect(tex[name], rect, false, tint)
+	else:
+		draw_rect(rect, tint)
 
 func _draw() -> void:
- draw_rect(Rect2(0,0,1280,720), Color("#171525")); draw_rect(Rect2(0,0,1280,HUD_H), Color("#29213a"))
- draw_string(font,Vector2(24,32),"FRONTIER BASTION",HORIZONTAL_ALIGNMENT_LEFT,-1,24,Color("#ffe3ad")); draw_string(font,Vector2(24,62),"DAY %02d  •  %s  •  %02d:%02d" % [day,phase,int(phase_time)/60,int(phase_time)%60],0,-1,18,Color("#d5c7eb"))
- draw_string(font,Vector2(360,34),"WOOD %03d   STONE %03d   METAL %03d" % [resources.wood,resources.stone,resources.metal],0,-1,18,Color("#f2d6ad"))
- draw_string(font,Vector2(920,34),"[1] WOOD WALL  [2] STONE  [3] ARROW  [4] CANNON",0,-1,13,Color("#bcaed7")); draw_string(font,Vector2(920,63),"SPACE pause   F5 save   F9 load",0,-1,13,Color("#8f84a8"))
- var off := Vector2(0,HUD_H); var tint := Color("#34304b") if phase=="NIGHT" else Color("#4b604f")
- draw_rect(Rect2(off,MAP_SIZE),tint)
- for y in ROWS:
-  for x in COLS: draw_rect(Rect2(off+Vector2(x*TILE,y*TILE),Vector2(TILE-1,TILE-1)), Color("#516653") if (x+y)%2==0 else Color("#49604f"))
- for n in nodes:
-  var p:=off+(Vector2(n.cell)+Vector2(0.5,0.5))*TILE; var col:=Color("#55a766") if n.kind=="wood" else (Color("#a8a6ad") if n.kind=="stone" else Color("#c58a62")); draw_circle(p,10,col); draw_string(font,p+Vector2(-16,22),n.kind.substr(0,1).to_upper(),0,-1,12,Color.WHITE)
- for cell in buildings:
-  var b=buildings[cell]; var p:=off+(Vector2(cell)+Vector2(0.5,0.5))*TILE; var col:=Color("#e7a45b")
-  if b.kind=="HQ": col=Color("#e6c46a")
-  elif b.kind=="OUTPOST": col=Color("#d98265")
-  elif "STONE" in b.kind: col=Color("#a8a6ad")
-  elif "ARROW" in b.kind: col=Color("#72b6d7")
-  elif "CANNON" in b.kind: col=Color("#d17b66")
-  draw_rect(Rect2(p-Vector2(12,12),Vector2(24,24)),col); draw_string(font,p+Vector2(-10,5),b.kind.substr(0,1),0,-1,16,Color("#211a2d"))
- for e in enemies: draw_circle(off+e.pos*TILE,8,Color("#d85f62") if e.kind!="breaker" else Color("#9b5b9d"))
- for p in projectiles: draw_circle(off+p.pos*TILE,3,Color("#ffe69b"))
- draw_circle(off+player*TILE,9,Color("#f4d38b")); draw_circle(off+(Vector2(hq_cell)+Vector2(0.5,0.5))*TILE,18,Color(1,1,1,0.08),false,2)
- for f in floaters: draw_string(font,off+f.pos*TILE,f.text,1,-1,14,f.color)
- if paused: draw_rect(Rect2(440,300,400,100),Color(0.05,0.04,0.1,0.9)); draw_string(font,Vector2(585,360),"PAUSED",0,-1,32,Color("#ffe3ad"))
- if phase=="DEFEAT": draw_string(font,Vector2(480,410),"HQ DESTROYED — F9 TO LOAD",0,-1,24,Color("#ff8d86"))
+	var off := _world_offset()
+	_draw_terrain(off)
+	_draw_nodes(off)
+	_draw_buildings(off)
+	_draw_placement(off)
+	_draw_enemies(off)
+	_draw_projectiles(off)
+	_draw_particles(off)
+	_draw_player(off)
+	_draw_floaters(off)
+	var vs := _view_size()
+	if phase == "NIGHT":
+		draw_rect(Rect2(0, HUD_H, vs.x, vs.y - HUD_H), Color(0.10, 0.16, 0.42, 0.30))
+	else:
+		draw_rect(Rect2(0, HUD_H, vs.x, vs.y - HUD_H), Color(0.95, 0.78, 0.45, 0.07))
+	_draw_hud()
+	_draw_overlays()
 
+func _draw_terrain(off: Vector2) -> void:
+	var vs := _view_size()
+	draw_rect(Rect2(off, MAP_SIZE), Color("#232436"))
+	var x0 := maxi(0, int(floor((0.0 - off.x) / TILE)) - 1)
+	var x1 := mini(COLS - 1, int(ceil((vs.x - off.x) / TILE)) + 1)
+	var y0 := maxi(0, int(floor((HUD_H - off.y) / TILE)) - 1)
+	var y1 := mini(ROWS - 1, int(ceil((vs.y - off.y) / TILE)) + 1)
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var h := ((x * 73856093) ^ (y * 19349663)) & 7
+			var tint := Color(1, 1, 1).lerp(Color(0.82, 0.92, 0.84), h / 14.0)
+			if (x + y) % 2 == 0:
+				tint = tint.darkened(0.06)
+			_blit("terrain", Rect2(off + Vector2(x, y) * TILE - Vector2(1, 1), Vector2(TILE + 2, TILE + 2)), tint)
+	for x in range(x0, x1 + 1):
+		if x % 10 == 0:
+			draw_line(Vector2(off.x + x * TILE, off.y), Vector2(off.x + x * TILE, off.y + MAP_SIZE.y), Color(1, 1, 1, 0.06), 1.0)
+	for y in range(y0, y1 + 1):
+		if y % 10 == 0:
+			draw_line(Vector2(off.x, off.y + y * TILE), Vector2(off.x + MAP_SIZE.x, off.y + y * TILE), Color(1, 1, 1, 0.06), 1.0)
+
+func _draw_nodes(off: Vector2) -> void:
+	for n in nodes:
+		var p := off + _center(n.cell) * TILE
+		draw_circle(p + Vector2(1, 3), 14.0, Color(0, 0, 0, 0.18))
+		_blit(RES_ICONS[n.kind], Rect2(p - Vector2(17, 17), Vector2(34, 34)))
+		if n.amount > 0:
+			var frac := float(n.amount) / 100.0
+			draw_rect(Rect2(p.x - 14, p.y + 15, 28, 4), Color(0, 0, 0, 0.45))
+			draw_rect(Rect2(p.x - 14, p.y + 15, 28 * frac, 4), RES_COLORS[n.kind])
+			draw_string(font, Vector2(p.x - 16, p.y + 12), "%d" % n.amount, HORIZONTAL_ALIGNMENT_CENTER, 32, 10, Color(1, 1, 1, 0.85))
+
+func _draw_buildings(off: Vector2) -> void:
+	for cell in buildings:
+		var b: Dictionary = buildings[cell]
+		var p := off + _center(cell) * TILE
+		var size := 40.0 if b.kind == "HQ" else (34.0 if b.kind == "OUTPOST" else 30.0)
+		if b.kind == "HQ":
+			draw_arc(p, 25.0, 0.0, TAU, 32, Color(0.95, 0.82, 0.45, 0.28), 3.0)
+		draw_circle(p + Vector2(2, 4), size * 0.42, Color(0, 0, 0, 0.22))
+		_blit(KIND_ICONS.get(b.kind, "wall_wood"), Rect2(p - Vector2(size, size) * 0.5, Vector2(size, size)))
+		if b.hp < b.max:
+			var frac: float = clampf(b.hp / b.max, 0.0, 1.0)
+			draw_rect(Rect2(p.x - 14, p.y - size * 0.5 - 8, 28, 4), Color(0, 0, 0, 0.5))
+			draw_rect(Rect2(p.x - 14, p.y - size * 0.5 - 8, 28 * frac, 4), Color("#6fd2a8").lerp(Color("#e0708a"), 1.0 - frac))
+
+func _draw_placement(off: Vector2) -> void:
+	if selected_build <= 0 or hover_cell.x < 0 or hover_cell.x >= COLS or hover_cell.y < 0 or hover_cell.y >= ROWS:
+		return
+	var p := off + _center(hover_cell) * TILE
+	var ok := not buildings.has(hover_cell) and _can_afford(BUILD_COSTS[selected_build])
+	var tint := Color(0.6, 1.0, 0.7, 0.55) if ok else Color(1.0, 0.5, 0.5, 0.55)
+	draw_rect(Rect2(off + Vector2(hover_cell) * TILE, Vector2(TILE, TILE)), Color(0, 0, 0, 0.25))
+	_blit(BUILD_ICONS[selected_build], Rect2(p - Vector2(16, 16), Vector2(32, 32)), tint)
+	draw_rect(Rect2(off + Vector2(hover_cell) * TILE, Vector2(TILE, TILE)), tint, false, 2.0)
+
+func _draw_enemies(off: Vector2) -> void:
+	for e in enemies:
+		var p: Vector2 = off + e.pos * TILE
+		var r := 11.0 if e.kind == "breaker" else (8.5 if e.kind == "fast" else 10.0)
+		draw_circle(p + Vector2(1, 3), r, Color(0, 0, 0, 0.22))
+		var tint := Color(1, 1, 1)
+		if e.get("slow", 0.0) > 0.0:
+			tint = Color("#9fd4ff")
+		_blit(ENEMY_ICONS[e.kind], Rect2(p - Vector2(r + 3, r + 3), Vector2((r + 3) * 2, (r + 3) * 2)), tint)
+		if e.hp < e.max:
+			var frac: float = clampf(e.hp / e.max, 0.0, 1.0)
+			draw_rect(Rect2(p.x - 11, p.y - r - 8, 22, 3), Color(0, 0, 0, 0.5))
+			draw_rect(Rect2(p.x - 11, p.y - r - 8, 22 * frac, 3), Color("#e0708a"))
+
+func _draw_projectiles(off: Vector2) -> void:
+	for p in projectiles:
+		var world: Vector2 = off + p.pos * TILE
+		draw_set_transform(world, p.vel.angle(), Vector2.ONE)
+		if tex.has("arrow"):
+			draw_texture_rect(tex["arrow"], Rect2(-7, -7, 14, 14), false, Color.WHITE if p.get("slow", 0.0) <= 0.0 else Color("#9fd4ff"))
+		else:
+			draw_circle(Vector2.ZERO, 3.0, Color("#ffe69b"))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+func _draw_particles(off: Vector2) -> void:
+	for p in particles:
+		var a: float = clampf(p.life / p.max, 0.0, 1.0)
+		var c: Color = p.color
+		c.a = a
+		draw_circle(off + p.pos * TILE, p.size * a, c)
+
+func _draw_player(off: Vector2) -> void:
+	var p := off + player * TILE
+	draw_circle(p + Vector2(1, 4), 11.0, Color(0, 0, 0, 0.28))
+	draw_circle(p, 10.0, Color("#f4d38b"))
+	draw_arc(p, 10.0, 0.0, TAU, 24, Color("#5a4a2a"), 2.0)
+	draw_circle(p + Vector2(0, -2), 3.0, Color("#3a2f1c"))
+	if move_target.x >= 0.0:
+		var t := off + move_target * TILE
+		draw_arc(t, 7.0, 0.0, TAU, 20, Color(1, 1, 1, 0.35), 2.0)
+
+func _draw_floaters(off: Vector2) -> void:
+	for f in floaters:
+		var a: float = clampf(f.life / 1.8, 0.0, 1.0)
+		var c: Color = f.color
+		c.a = a
+		var p: Vector2 = off + f.pos * TILE
+		draw_string(font, Vector2(p.x - 80, p.y), f.text, HORIZONTAL_ALIGNMENT_CENTER, 160, 13, c)
+
+# ----------------------------------------------------------------------- HUD
+func _chip(pos: Vector2, size: Vector2, bg: Color) -> void:
+	draw_rect(Rect2(pos, size), bg)
+	draw_rect(Rect2(pos, size), Color(1, 1, 1, 0.08), false, 1.0)
+
+func _draw_hud() -> void:
+	var vs := _view_size()
+	build_buttons.clear()
+	upgrade_buttons.clear()
+	draw_rect(Rect2(0, 0, vs.x, HUD_H), Color("#171329"))
+	draw_rect(Rect2(0, HUD_H - 2, vs.x, 2), Color("#4a3f7a"))
+
+	var x := 16.0
+	for key in ["wood", "stone", "metal"]:
+		_chip(Vector2(x, 14), Vector2(150, 44), Color("#221c38"))
+		draw_rect(Rect2(x, 14, 4, 44), RES_COLORS[key])
+		_blit(RES_ICONS[key], Rect2(x + 10, 22, 28, 28))
+		draw_string(font, Vector2(x + 46, 30), key.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#9a8fc0"))
+		draw_string(font, Vector2(x + 46, 52), str(resources[key]), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color("#f2ecff"))
+		x += 158
+
+	var cx := vs.x * 0.5
+	draw_string(font, Vector2(cx - 130, 34), "DAY %02d" % day, HORIZONTAL_ALIGNMENT_CENTER, 260, 24, Color("#f4d38b"))
+	var pc := Color("#6fd2a8") if phase == "DAY" else Color("#e0708a")
+	draw_string(font, Vector2(cx - 130, 54), phase, HORIZONTAL_ALIGNMENT_CENTER, 260, 13, pc)
+	var total := 45.0 if phase == "NIGHT" else 30.0
+	var frac: float = clampf(phase_time / total, 0.0, 1.0)
+	draw_rect(Rect2(cx - 130, 62, 260, 8), Color("#2a2342"))
+	draw_rect(Rect2(cx - 130, 62, 260 * frac, 8), pc)
+	draw_string(font, Vector2(cx - 130, 88), "%0.0fs" % maxf(phase_time, 0.0), HORIZONTAL_ALIGNMENT_CENTER, 260, 12, Color("#9a8fc0"))
+
+	var rx := vs.x - 300.0
+	draw_string(font, Vector2(rx, 34), "WAVE %02d" % wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("#ffb45b"))
+	draw_string(font, Vector2(rx, 54), "FOES %d" % enemies.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
+	var hq: Dictionary = buildings[hq_cell]
+	var hf: float = clampf(hq.hp / hq.max, 0.0, 1.0)
+	draw_rect(Rect2(rx, 62, 220, 10), Color("#2a2342"))
+	draw_rect(Rect2(rx, 62, 220 * hf, 10), Color("#6fd2a8").lerp(Color("#e0708a"), 1.0 - hf))
+	draw_string(font, Vector2(rx, 88), "HQ %d/%d" % [int(hq.hp), int(hq.max)], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.8))
+	if paused:
+		draw_string(font, Vector2(rx + 234, 34), "PAUSED", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#ffe3ad"))
+
+	var bw := 160.0
+	var bh := 56.0
+	var by := vs.y - bh - 14
+	for i in BUILD_NAMES.size():
+		var r := Rect2(16 + i * (bw + 8), by, bw, bh)
+		build_buttons.append({"rect": r, "index": i})
+		var sel := selected_build == i
+		draw_rect(r, Color("#332a55") if sel else Color("#211c33"))
+		draw_rect(r, Color("#8f7cf0") if sel else Color(1, 1, 1, 0.12), false, 2.0)
+		if i > 0:
+			_blit(BUILD_ICONS[i], Rect2(r.position + Vector2(8, 12), Vector2(32, 32)))
+		else:
+			draw_string(font, r.position + Vector2(12, 36), "WASD", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
+		draw_string(font, r.position + Vector2(48, 24), "[%d] %s" % [i + 1, BUILD_NAMES[i]], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#f2ecff"))
+		var cost_txt := ""
+		for k in BUILD_COSTS[i]:
+			cost_txt += "%d %s " % [BUILD_COSTS[i][k], k.substr(0, 1).to_upper()]
+		if cost_txt == "":
+			cost_txt = "free"
+		var afford := _can_afford(BUILD_COSTS[i])
+		draw_string(font, r.position + Vector2(48, 42), cost_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#9a8fc0") if afford else Color("#e0708a"))
+
+	if show_upgrades:
+		var ux := vs.x - 252.0
+		var uy := HUD_H + 16.0
+		var panel := Rect2(ux - 12, uy - 30, 248, UPGRADE_IDS.size() * 42 + 44)
+		draw_rect(panel, Color(0.09, 0.08, 0.16, 0.86))
+		draw_rect(panel, Color(1, 1, 1, 0.1), false, 1.0)
+		draw_string(font, Vector2(ux, uy - 10), "UPGRADES  (U)", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#ffe3ad"))
+		for i in UPGRADE_IDS.size():
+			var id: String = UPGRADE_IDS[i]
+			var r := Rect2(ux, uy + i * 42, 224, 36)
+			upgrade_buttons.append({"rect": r, "id": id})
+			var maxed: bool = upgrades[id] >= UPGRADE_MAX[id]
+			var afford := _can_afford(_upgrade_cost(id)) and not maxed
+			draw_rect(r, Color("#2a2342") if afford else Color("#1e1a30"))
+			draw_rect(r, Color("#6fd2a8") if afford else Color(1, 1, 1, 0.08), false, 1.0)
+			draw_string(font, r.position + Vector2(10, 16), UPGRADE_NAMES[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f2ecff"))
+			var info := "LV %d/%d" % [upgrades[id], UPGRADE_MAX[id]]
+			if not maxed:
+				var parts := []
+				var cost := _upgrade_cost(id)
+				for k in cost:
+					parts.append("%d %s" % [cost[k], k.substr(0, 1).to_upper()])
+				info += "   " + " ".join(parts)
+			draw_string(font, r.position + Vector2(10, 30), info, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#9a8fc0") if afford else Color("#e0708a"))
+
+func _draw_overlays() -> void:
+	var vs := _view_size()
+	if toast_life > 0.0:
+		var a: float = clampf(toast_life, 0.0, 1.0)
+		var c := Color("#ffd08a")
+		c.a = a
+		draw_string(font, Vector2(vs.x * 0.5 - 300, HUD_H + 60), toast, HORIZONTAL_ALIGNMENT_CENTER, 600, 26, c)
+	if phase == "DEFEAT":
+		draw_rect(Rect2(0, 0, vs.x, vs.y), Color(0.05, 0.02, 0.06, 0.55))
+		draw_string(font, Vector2(vs.x * 0.5 - 300, vs.y * 0.5 - 10), "HQ DESTROYED", HORIZONTAL_ALIGNMENT_CENTER, 600, 44, Color("#ff8d86"))
+		draw_string(font, Vector2(vs.x * 0.5 - 300, vs.y * 0.5 + 34), "F9 to load  -  Esc to quit", HORIZONTAL_ALIGNMENT_CENTER, 600, 18, Color("#f2ecff"))
+	elif paused:
+		draw_rect(Rect2(0, 0, vs.x, vs.y), Color(0.04, 0.03, 0.09, 0.45))
+		draw_string(font, Vector2(vs.x * 0.5 - 300, vs.y * 0.5), "PAUSED", HORIZONTAL_ALIGNMENT_CENTER, 600, 40, Color("#ffe3ad"))
+
+# ------------------------------------------------------------------ save/load
 func _save_game() -> void:
- var data={"version":1,"resources":resources,"upgrades":upgrades,"day":day,"phase":phase,"phase_time":phase_time,"buildings":[]}
- for c in buildings: data.buildings.append({"x":c.x,"y":c.y,"data":buildings[c]})
- var f:=FileAccess.open("user://frontier_save.json",FileAccess.WRITE); if f: f.store_string(JSON.stringify(data)); f.close()
+	var data := {
+		"version": 1,
+		"resources": resources,
+		"upgrades": upgrades,
+		"day": day,
+		"phase": phase,
+		"phase_time": phase_time,
+		"buildings": [],
+	}
+	for c in buildings:
+		data.buildings.append({"x": c.x, "y": c.y, "data": buildings[c]})
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(data))
+		f.close()
+
 func _load_game() -> void:
- if not FileAccess.file_exists("user://frontier_save.json"): return
- var f:=FileAccess.open("user://frontier_save.json",FileAccess.READ); var parsed=JSON.parse_string(f.get_as_text()); f.close()
- if typeof(parsed)!=TYPE_DICTIONARY or parsed.get("version",0)!=1: return
- resources=parsed.resources; upgrades=parsed.upgrades; day=parsed.day; phase=parsed.phase; phase_time=parsed.phase_time; buildings.clear()
- for item in parsed.buildings: buildings[Vector2i(item.x,item.y)]=item.data
+	if not FileAccess.file_exists(SAVE_PATH):
+		return
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var parsed = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(parsed) != TYPE_DICTIONARY or int(parsed.get("version", 0)) != 1:
+		return
+	resources = parsed.get("resources", resources)
+	upgrades = parsed.get("upgrades", upgrades)
+	day = int(parsed.get("day", day))
+	phase = str(parsed.get("phase", phase))
+	phase_time = float(parsed.get("phase_time", phase_time))
+	buildings.clear()
+	for item in parsed.get("buildings", []):
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		buildings[Vector2i(int(item.x), int(item.y))] = item.data
+	if not buildings.has(hq_cell):
+		buildings[hq_cell] = {"kind": "HQ", "hp": 1000.0, "max": 1000.0}

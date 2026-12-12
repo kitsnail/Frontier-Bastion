@@ -15,17 +15,28 @@ A lightweight 2D tower-defense / base-building / resource-gathering game for mac
 
 ## Controls
 
-- Left click: move / gather / place.
-- Drag: place wall segments or towers.
+- `WASD` / arrow keys: move the avatar.
+- Left click: gather a resource node, place a selected building, repair a damaged building, or move the avatar.
+- Drag with left click while a building is selected: paint walls / towers across cells.
 - Right click: cancel placement.
-- `1`–`4`: switch build type.
-- `Space`: pause.
-- `Esc`: menu.
+- `1`–`6`: select MOVE / wood wall / stone wall / arrow / cannon / slow tower.
+- Click the upgrade panel (or `U` to hide it) to buy the six upgrades.
+- `R`: repair the nearest damaged building.
+- `Space`: pause. `Esc`: save and quit. `F5`: save. `F9`: load.
 
 ## Run
 
 ```bash
 godot --path .
+```
+
+Textures are loaded from `assets/generated/*.png` at runtime, so the project does
+not depend on imported resources.
+
+## Test
+
+```bash
+godot --headless --path . --script res://tests/smoke.gd
 ```
 
 ## Status
