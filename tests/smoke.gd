@@ -31,6 +31,21 @@ func _run() -> void:
 	m.wave_time = 0.0
 	m._advance_wave()
 	check(m.wave == 1 and m.spawn_queue.size() == 30, "first wave queues 30 monsters")
+	check(m.wave == 1 and m.day == 2, "first wave advances day to 2")
+
+	# the 60-second timer advances the wave through _process
+	m.phase = "BATTLE"
+	m.wave = 0
+	m.day = 1
+	m.wave_time = 60.0
+	m.paused = false
+	m.victory_reached = false
+	m.enemies.clear()
+	m.spawn_queue.clear()
+	for i in 3601:
+		m._process(1.0 / 60.0)
+	check(m.wave == 1, "60-second timer advances the first wave")
+	check(m.wave == 1 and m.day == 2, "first wave advances day to 2")
 	for i in 30:
 		m._update_spawns(1.0)
 	check(m.enemies.size() == 30, "first wave spawns 30 monsters gradually")
@@ -152,6 +167,8 @@ func _run() -> void:
 	check(not m.buildings.has(Vector2i(10, 19)), "third outpost tower is rejected when slots are full")
 	m._try_place(Vector2i(20, 10))
 	check(m.buildings.has(Vector2i(20, 10)), "tower far from the outpost is allowed when outpost slots are full")
+	check(m._outpost_slot_full(Vector2i(10, 19)), "outpost slot full predicate")
+	check(not m._outpost_slot_full(Vector2i(20, 10)), "far cell is not subject to outpost cap")
 
 	var cap_before: int = m.upgrades["outpost_capacity"]
 	m._buy_upgrade("outpost_capacity")
@@ -198,6 +215,15 @@ func _run() -> void:
 		"save/load restores day, phase and timer")
 	check(typeof(m.resources["wood"]) == TYPE_INT and typeof(m.upgrades["tower_damage"]) == TYPE_INT,
 		"resources and upgrades are ints after load")
+
+	# missing day derives from wave
+	var f8 := FileAccess.open("user://frontier_save.json", FileAccess.WRITE)
+	if f8:
+		f8.store_string(JSON.stringify({"version": 2, "wave": 3, "phase": "BATTLE"}))
+		f8.close()
+	m.day = 99
+	m._load_game()
+	check(m.day == 4, "missing day derives from wave")
 	check(m.buildings.has(m.hq_cell) and m.buildings.has(m.outpost_cell),
 		"save/load restores HQ and outpost")
 
@@ -464,6 +490,19 @@ func _run() -> void:
 	m.end_buttons = [{"rect": Rect2(0, 0, 100, 30), "action": "restart"}]
 	m._on_left_click(Vector2(50, 15))
 	check(m.phase == "BATTLE" and m.wave == 0, "clicking restart in the settlement menu restarts")
+
+	# settlement load action loads the saved state
+	m.player = Vector2(5.0, 5.0)
+	m.wave = 2
+	m.day = 3
+	m.phase = "BATTLE"
+	m.paused = false
+	m._save_game()
+	m.phase = "VICTORY"
+	m.paused = true
+	m._end_action("load")
+	check(m.phase == "BATTLE" and m.wave == 2 and m.day == 3,
+		"settlement load action loads the save")
 
 	# destroyed HQ takes precedence over victory
 	m.buildings[m.hq_cell] = {"kind": "HQ", "hp": 0.0, "max": 1000.0}
