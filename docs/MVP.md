@@ -21,6 +21,7 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 - `1`–`6`: select MOVE / wood wall / stone wall / arrow / cannon / slow tower.
 - `Space`: pause.
 - `Esc`: menu / quit.
+- `B`: hide/show the build palette; `U`: hide/show the upgrade panel. Both live in a right sidebar outside the map.
 
 ## Map and pathfinding
 
