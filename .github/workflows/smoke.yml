@@ -47,7 +47,9 @@ jobs:
           rmdir "$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable/templates"
 
       - name: Export macOS app
-        run: Godot.app/Contents/MacOS/Godot --headless --path . --export-release "macOS" build/FrontierBastion.app
+        run: |
+          mkdir -p build
+          Godot.app/Contents/MacOS/Godot --headless --path . --export-release "macOS" build/FrontierBastion.app
 
       - name: Run exported app headless
         run: |
