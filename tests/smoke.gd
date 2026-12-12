@@ -29,13 +29,21 @@ func _run() -> void:
 	check(m.wave == 1 and m.enemies.size() == 30, "first wave spawns 30 monsters")
 	var team0 := 0
 	var team1 := 0
+	var centered := true
 	for e in m.enemies:
 		if e.pos.x < 1.0:
 			team0 += 1
 		elif e.pos.x < 2.0:
 			team1 += 1
+		if e.pos.y < 8.0 or e.pos.y > 23.0:
+			centered = false
 	check(team0 == 15 and team1 == 15, "wave spawns two teams of 15")
+	check(centered, "wave is centered on the left middle")
 	check(m.enemies[0].pos.x <= 1.5, "enemies enter from the left edge")
+	check(m.enemies[0].kind == "walker", "first wave is all walkers")
+	check(m.enemies[0].hp == 80.0 and m.enemies[0].damage == 1.5,
+		"first wave has low HP and attack power")
+	check(absf(m.enemies[0].speed - 0.35) < 0.001, "first wave speed is slow")
 
 	# outpost is on screen and above the bottom build palette
 	m.shake = 0.0
@@ -90,7 +98,7 @@ func _run() -> void:
 	m._spawn_wave(1)
 	check(m.enemies.size() == 30, "wave spawning produces 30 monsters")
 	var hq_before: float = m.buildings[m.hq_cell].hp
-	for i in 1500:
+	for i in 4000:
 		m._simulate(1.0 / 60.0)
 	check(m.buildings[m.hq_cell].hp < hq_before, "enemies reach and damage the HQ")
 	check(m.enemies.size() < 400, "enemy count stays bounded")
@@ -350,9 +358,10 @@ func _run() -> void:
 	m._spawn_enemy_at(Vector2(0, 0), "walker", 1)
 	var hp1: float = m.enemies[0].hp
 	var dmg1: float = m.enemies[0].damage
+	var spd1: float = m.enemies[0].speed
 	m.enemies.clear()
 	m._spawn_enemy_at(Vector2(0, 0), "walker", 2)
-	check(m.enemies[0].hp > hp1 and m.enemies[0].damage > dmg1,
+	check(m.enemies[0].hp > hp1 and m.enemies[0].damage > dmg1 and m.enemies[0].speed > spd1,
 		"wave 2 is stronger than wave 1")
 
 	# fifth wave adds one boss, and clearing it triggers victory
@@ -370,6 +379,9 @@ func _run() -> void:
 		if e.kind == "boss":
 			bosses += 1
 	check(bosses == 1, "fifth wave has exactly one boss")
+	for e in m.enemies:
+		if e.kind == "boss":
+			check(e.hp > 600.0 and e.damage > 8.0, "boss is stronger than normal monsters")
 	m.enemies.clear()
 	m._check_victory()
 	check(m.phase == "VICTORY", "clearing the final wave triggers victory")

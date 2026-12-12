@@ -324,41 +324,41 @@ func _destroy_building(cell: Vector2i) -> void:
 	_add_float("防线缺口", c, Color("#ff8d86"))
 
 func _spawn_wave(w: int) -> void:
-	# Two teams enter from the left edge: 15 in the upper column and 15 in the lower column.
+	# Two teams enter from the middle of the left edge as straight columns.
 	for team in 2:
 		for i in 15:
-			var c := Vector2(float(team), float(team * 15 + i))
+			var c := Vector2(float(team), float(8 + i))
 			_spawn_enemy_at(c, _wave_kind(w, i), w)
 	if w == WIN_WAVES:
-		_spawn_enemy_at(Vector2(0.0, 15.0), "boss", w)
+		_spawn_enemy_at(Vector2(2.0, 15.0), "boss", w)
 
 func _wave_kind(w: int, i: int) -> String:
 	var r := rng.randi_range(0, 99)
 	if w == 1:
-		return "walker" if r < 70 else "fast"
+		return "walker"
 	if w == 2:
-		return "walker" if r < 50 else ("fast" if r < 80 else "breaker")
+		return "walker" if r < 80 else "fast"
 	if w == 3:
-		return "walker" if r < 35 else ("fast" if r < 75 else "breaker")
+		return "walker" if r < 60 else ("fast" if r < 85 else "breaker")
 	if w == 4:
-		return "walker" if r < 25 else ("fast" if r < 65 else "breaker")
-	return "walker" if r < 20 else ("fast" if r < 60 else "breaker")
+		return "walker" if r < 45 else ("fast" if r < 75 else "breaker")
+	return "walker" if r < 30 else ("fast" if r < 65 else "breaker")
 
 func _spawn_enemy_at(c: Vector2, kind: String, w: int) -> void:
-	var hp := 80.0 + w * 25.0
+	var hp := 60.0 + w * 20.0
 	if kind == "breaker":
-		hp *= 1.5
+		hp *= 1.4
 	elif kind == "fast":
-		hp *= 0.75
+		hp *= 0.8
 	elif kind == "boss":
-		hp = 900.0 + w * 40.0
-	var damage := 8.0 + w * 2.5
+		hp = 600.0 + w * 40.0
+	var damage := 1.0 + w * 0.5
 	if kind == "boss":
-		damage = 40.0 + w * 4.0
-	var speed := 0.7 if kind == "walker" else (1.3 if kind == "fast" else 0.45)
+		damage = 8.0 + w * 2.0
+	var speed := 0.35 if kind == "walker" else (0.55 if kind == "fast" else 0.25)
 	if kind == "boss":
-		speed = 0.30
-	speed *= 1.0 + w * 0.03
+		speed = 0.18
+	speed *= 1.0 + (w - 1) * 0.06
 	enemies.append({
 		"pos": c + Vector2(0.5, 0.5),
 		"hp": hp,
