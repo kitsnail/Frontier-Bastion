@@ -37,7 +37,7 @@ const KIND_ICONS := {
 	"HQ": "hq", "OUTPOST": "outpost", "WALL_WOOD": "wall_wood", "WALL_STONE": "wall_stone",
 	"ARROW": "tower_arrow", "CANNON": "tower_cannon", "SLOW": "tower_slow",
 }
-const ENEMY_ICONS := {"walker": "walker", "fast": "fast", "breaker": "breaker"}
+const ENEMY_ICONS := {"walker": "walker", "fast": "fast", "breaker": "breaker", "boss": "boss"}
 
 # ---------------------------------------------------------------------- state
 var rng := RandomNumberGenerator.new()
@@ -65,9 +65,9 @@ var move_target := Vector2(-1, -1)
 var hq_cell := Vector2i(20, 15)
 var outpost_cell := Vector2i(7, 19)
 
-var phase := "DAY"
+var phase := "BATTLE"
 var day := 1
-var phase_time := 30.0
+var wave_time := 60.0
 var paused := false
 var selected_build := 0
 var wave := 0
@@ -98,11 +98,13 @@ func _ready() -> void:
 	_init_audio()
 	_load_game()
 	_recompute_flow()
+	if phase == "BATTLE" and wave == 0:
+		_advance_wave()
 	queue_redraw()
 
 func _load_textures() -> void:
 	for name in ["terrain", "hq", "outpost", "wall_wood", "wall_stone", "tower_arrow", "tower_cannon",
-			"tower_slow", "tree", "rock", "metal_ore", "walker", "fast", "breaker", "arrow"]:
+			"tower_slow", "tree", "rock", "metal_ore", "walker", "fast", "breaker", "boss", "arrow"]:
 		var path: String = TEX_DIR + str(name) + ".png"
 		var res: Resource = load(path)
 		if res != null and res is Texture2D:
@@ -179,12 +181,14 @@ func _play(name: String, pitch := 1.0) -> void:
 
 # ------------------------------------------------------------------ main loop
 func _process(delta: float) -> void:
-	if not paused and (phase == "DAY" or phase == "NIGHT"):
-		phase_time -= delta
+	if not paused and phase == "BATTLE":
+		wave_time -= delta
 		_move_player(delta)
 		_simulate(delta)
-		if phase_time <= 0.0:
-			_switch_phase()
+		if phase == "BATTLE" and wave_time <= 0.0 and (wave < WIN_WAVES or victory_reached):
+			_advance_wave()
+		if phase == "BATTLE":
+			_check_victory()
 	_update_particles(delta)
 	_update_camera(delta)
 	shake = maxf(0.0, shake - delta * 26.0)
@@ -217,9 +221,7 @@ func _update_camera(delta: float) -> void:
 	cam = cam.lerp(player * TILE, minf(1.0, delta * 6.0))
 
 func _simulate(delta: float) -> void:
-	if phase == "NIGHT":
-		if enemies.size() < 24 + day * 6 and enemies.size() < 400 and rng.randf() < delta * (0.7 + day * 0.05):
-			_spawn_enemy()
+	if phase == "BATTLE":
 		_update_enemies(delta)
 		_tower_fire(delta)
 	for p in projectiles:
@@ -321,21 +323,48 @@ func _destroy_building(cell: Vector2i) -> void:
 	_play("hit")
 	_add_float("防线缺口", c, Color("#ff8d86"))
 
-func _spawn_enemy() -> void:
-	# All enemies enter from the left edge, so attacks come from one direction.
-	var c := Vector2(0, rng.randi_range(0, ROWS - 1))
-	var kind: String = ["walker", "fast", "breaker"][rng.randi_range(0, 2)]
-	var hp := 30.0 + day * 8.0
+func _spawn_wave(w: int) -> void:
+	# Two teams enter from the left edge: 15 in the upper column and 15 in the lower column.
+	for team in 2:
+		for i in 15:
+			var c := Vector2(float(team), float(team * 15 + i))
+			_spawn_enemy_at(c, _wave_kind(w, i), w)
+	if w == WIN_WAVES:
+		_spawn_enemy_at(Vector2(0.0, 15.0), "boss", w)
+
+func _wave_kind(w: int, i: int) -> String:
+	var r := rng.randi_range(0, 99)
+	if w == 1:
+		return "walker" if r < 70 else "fast"
+	if w == 2:
+		return "walker" if r < 50 else ("fast" if r < 80 else "breaker")
+	if w == 3:
+		return "walker" if r < 35 else ("fast" if r < 75 else "breaker")
+	if w == 4:
+		return "walker" if r < 25 else ("fast" if r < 65 else "breaker")
+	return "walker" if r < 20 else ("fast" if r < 60 else "breaker")
+
+func _spawn_enemy_at(c: Vector2, kind: String, w: int) -> void:
+	var hp := 80.0 + w * 25.0
 	if kind == "breaker":
-		hp *= 1.6
+		hp *= 1.5
 	elif kind == "fast":
 		hp *= 0.75
+	elif kind == "boss":
+		hp = 900.0 + w * 40.0
+	var damage := 8.0 + w * 2.5
+	if kind == "boss":
+		damage = 40.0 + w * 4.0
+	var speed := 0.7 if kind == "walker" else (1.3 if kind == "fast" else 0.45)
+	if kind == "boss":
+		speed = 0.30
+	speed *= 1.0 + w * 0.03
 	enemies.append({
 		"pos": c + Vector2(0.5, 0.5),
 		"hp": hp,
 		"max": hp,
-		"damage": 8.0 + day,
-		"speed": 0.7 if kind == "walker" else (1.3 if kind == "fast" else 0.45),
+		"damage": damage,
+		"speed": speed,
 		"kind": kind,
 		"slow": 0.0,
 	})
@@ -394,36 +423,30 @@ func _recompute_flow() -> void:
 			flow[n.y][n.x] = flow[c.y][c.x] + 1
 			queue.append(n)
 
-func _switch_phase() -> void:
-	if buildings.has(hq_cell) and buildings[hq_cell].hp <= 0.0:
-		phase = "DEFEAT"
-		paused = true
-		_toast("总部被摧毁")
+func _advance_wave() -> void:
+	if wave >= WIN_WAVES and not victory_reached:
 		return
-	if phase == "DAY":
-		phase = "NIGHT"
-		phase_time = 45.0
-		wave += 1
-		_toast("第 %02d 波 - 守住防线" % wave)
-		_play("wave")
-		shake = 6.0
-	else:
-		phase = "DAY"
-		day += 1
-		phase_time = 30.0
-		for n in nodes:
-			n.amount = 100
-		if buildings.has(outpost_cell) and buildings[outpost_cell].hp > 0.0:
-			var bonus: int = 5 + int(upgrades.outpost_capacity) * 3
-			resources.metal += bonus
-			_add_float("+%d 金属" % bonus, Vector2(outpost_cell) + Vector2(0.5, 0.5), Color("#8fd0e8"))
-		if wave >= WIN_WAVES and not victory_reached:
-			phase = "VICTORY"
-			paused = true
-			victory_reached = true
-			_toast("胜利 - 守住 %d 波" % WIN_WAVES)
-		else:
-			_toast("黎明 第 %02d 天" % day)
+	wave += 1
+	for n in nodes:
+		n.amount = 100
+	if wave > 1 and buildings.has(outpost_cell) and buildings[outpost_cell].hp > 0.0:
+		var bonus: int = 5 + int(upgrades.outpost_capacity) * 3
+		resources.metal += bonus
+		_add_float("+%d 金属" % bonus, Vector2(outpost_cell) + Vector2(0.5, 0.5), Color("#8fd0e8"))
+	_spawn_wave(wave)
+	wave_time = 60.0
+	var count := 30 + (1 if wave == WIN_WAVES else 0)
+	_toast("第 %02d 波 - %d 只怪物" % [wave, count])
+	_play("wave")
+	shake = 6.0
+	_save_game()
+
+func _check_victory() -> void:
+	if phase == "BATTLE" and wave >= WIN_WAVES and not victory_reached and enemies.is_empty():
+		phase = "VICTORY"
+		paused = true
+		victory_reached = true
+		_toast("胜利 - 守住 %d 波" % WIN_WAVES)
 		_save_game()
 
 # ------------------------------------------------------------------- effects
@@ -540,9 +563,9 @@ func _continue_after_victory() -> void:
 	if phase != "VICTORY":
 		return
 	victory_reached = true
-	phase = "DAY"
+	phase = "BATTLE"
 	paused = false
-	phase_time = 30.0
+	wave_time = 60.0
 	toast = ""
 	toast_life = 0.0
 	_toast("继续防守 - 第 %02d 波" % wave)
@@ -563,9 +586,9 @@ func _reset_game() -> void:
 	player = Vector2(19.5, 16.0)
 	cam = player * TILE
 	move_target = Vector2(-1, -1)
-	phase = "DAY"
+	phase = "BATTLE"
 	day = 1
-	phase_time = 30.0
+	wave_time = 60.0
 	paused = false
 	selected_build = 0
 	wave = 0
@@ -575,6 +598,7 @@ func _reset_game() -> void:
 	toast_life = 0.0
 	hover_cell = Vector2i(-1, -1)
 	_recompute_flow()
+	_advance_wave()
 	_save_game()
 	_toast("新游戏开始")
 
@@ -755,10 +779,7 @@ func _draw() -> void:
 	_draw_player(off)
 	_draw_floaters(off)
 	var vs := _view_size()
-	if phase == "NIGHT":
-		draw_rect(Rect2(0, HUD_H, vs.x, vs.y - HUD_H), Color(0.10, 0.16, 0.42, 0.30))
-	else:
-		draw_rect(Rect2(0, HUD_H, vs.x, vs.y - HUD_H), Color(0.95, 0.78, 0.45, 0.07))
+	draw_rect(Rect2(0, HUD_H, vs.x, vs.y - HUD_H), Color(0.95, 0.78, 0.45, 0.07))
 	_draw_hud()
 	_draw_overlays()
 
@@ -828,6 +849,8 @@ func _draw_enemies(off: Vector2) -> void:
 	for e in enemies:
 		var p: Vector2 = off + e.pos * TILE
 		var r := 11.0 if e.kind == "breaker" else (8.5 if e.kind == "fast" else 10.0)
+		if e.kind == "boss":
+			r = 18.0
 		draw_circle(p + Vector2(1, 3), r, Color(0, 0, 0, 0.22))
 		var tint := Color(1, 1, 1)
 		if e.get("slow", 0.0) > 0.0:
@@ -835,8 +858,9 @@ func _draw_enemies(off: Vector2) -> void:
 		_blit(ENEMY_ICONS[e.kind], Rect2(p - Vector2(r + 3, r + 3), Vector2((r + 3) * 2, (r + 3) * 2)), tint)
 		if e.hp < e.max:
 			var frac: float = clampf(e.hp / e.max, 0.0, 1.0)
-			draw_rect(Rect2(p.x - 11, p.y - r - 8, 22, 3), Color(0, 0, 0, 0.5))
-			draw_rect(Rect2(p.x - 11, p.y - r - 8, 22 * frac, 3), Color("#e0708a"))
+			var bar_w := 34.0 if e.kind == "boss" else 22.0
+			draw_rect(Rect2(p.x - bar_w * 0.5, p.y - r - 8, bar_w, 3), Color(0, 0, 0, 0.5))
+			draw_rect(Rect2(p.x - bar_w * 0.5, p.y - r - 8, bar_w * frac, 3), Color("#e0708a"))
 
 func _draw_projectiles(off: Vector2) -> void:
 	for p in projectiles:
@@ -913,19 +937,16 @@ func _draw_hud() -> void:
 		x += 158
 
 	var cx := vs.x * 0.5
-	draw_string(font, Vector2(cx - 130, 34), "第 %02d 天" % day, HORIZONTAL_ALIGNMENT_CENTER, 260, 24, Color("#f4d38b"))
-	var pc := Color("#6fd2a8") if phase == "DAY" else (Color("#ffe39a") if phase == "VICTORY" else Color("#e0708a"))
-	var phase_cn: String = {"DAY": "白天", "NIGHT": "夜晚", "DEFEAT": "失败", "VICTORY": "胜利"}.get(phase, phase)
-	draw_string(font, Vector2(cx - 130, 54), phase_cn, HORIZONTAL_ALIGNMENT_CENTER, 260, 13, pc)
-	var total := 45.0 if phase == "NIGHT" else 30.0
-	var frac: float = clampf(phase_time / total, 0.0, 1.0)
+	draw_string(font, Vector2(cx - 130, 34), "第 %02d 波" % wave, HORIZONTAL_ALIGNMENT_CENTER, 260, 24, Color("#f4d38b"))
+	var timer_label := "下一波" if wave < WIN_WAVES or victory_reached else "本波进行中"
+	draw_string(font, Vector2(cx - 130, 54), timer_label, HORIZONTAL_ALIGNMENT_CENTER, 260, 13, Color("#6fd2a8"))
+	var frac: float = clampf(wave_time / 60.0, 0.0, 1.0)
 	draw_rect(Rect2(cx - 130, 62, 260, 8), Color("#2a2342"))
-	draw_rect(Rect2(cx - 130, 62, 260 * frac, 8), pc)
-	draw_string(font, Vector2(cx - 130, 88), "%0.0fs" % maxf(phase_time, 0.0), HORIZONTAL_ALIGNMENT_CENTER, 260, 12, Color("#9a8fc0"))
+	draw_rect(Rect2(cx - 130, 62, 260 * frac, 8), Color("#6fd2a8"))
+	draw_string(font, Vector2(cx - 130, 88), "%0.0fs" % maxf(wave_time, 0.0), HORIZONTAL_ALIGNMENT_CENTER, 260, 12, Color("#9a8fc0"))
 
 	var rx := vs.x - 300.0
-	draw_string(font, Vector2(rx, 34), "第 %02d 波" % wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("#ffb45b"))
-	draw_string(font, Vector2(rx, 54), "怪物 %d" % enemies.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
+	draw_string(font, Vector2(rx, 34), "怪物 %d" % enemies.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("#ffb45b"))
 	var hq: Dictionary = buildings[hq_cell]
 	var hf: float = clampf(hq.hp / hq.max, 0.0, 1.0)
 	draw_rect(Rect2(rx, 62, 220, 10), Color("#2a2342"))
@@ -991,7 +1012,7 @@ func _draw_end_screen(vs: Vector2, title: String, subtitle: String, color: Color
 	draw_string(font, Vector2(cx - 300, vs.y * 0.5 - 50), title, HORIZONTAL_ALIGNMENT_CENTER, 600, 44, color)
 	draw_string(font, Vector2(cx - 300, vs.y * 0.5 - 10), subtitle, HORIZONTAL_ALIGNMENT_CENTER, 600, 18, Color("#f2ecff"))
 	var hq: Dictionary = buildings[hq_cell]
-	var stats := "第 %d 天  |  第 %d 波  |  总部 %d/%d" % [day, wave, int(hq.hp), int(hq.max)]
+	var stats := "第 %d 波  |  总部 %d/%d" % [wave, int(hq.hp), int(hq.max)]
 	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 24), stats, HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#9a8fc0"))
 	var res := "木材 %d   石头 %d   金属 %d" % [resources.wood, resources.stone, resources.metal]
 	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 50), res, HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#9a8fc0"))
@@ -1023,7 +1044,7 @@ func _draw_overlays() -> void:
 		c.a = a
 		draw_string(font, Vector2(vs.x * 0.5 - 300, HUD_H + 60), toast, HORIZONTAL_ALIGNMENT_CENTER, 600, 26, c)
 	if phase == "DEFEAT":
-		_draw_end_screen(vs, "总部被摧毁", "第 %d 天  |  第 %d 波" % [day, wave], Color("#ff8d86"))
+		_draw_end_screen(vs, "总部被摧毁", "第 %d 波" % wave, Color("#ff8d86"))
 	elif phase == "VICTORY":
 		_draw_end_screen(vs, "胜利", "守住 %d 波" % WIN_WAVES, Color("#ffe39a"))
 	elif paused:
@@ -1043,7 +1064,7 @@ func _save_game() -> void:
 		"upgrades": upgrades,
 		"day": day,
 		"phase": phase,
-		"phase_time": phase_time,
+		"wave_time": wave_time,
 		"nodes": [],
 		"buildings": [],
 	}
@@ -1117,13 +1138,16 @@ func _load_game() -> void:
 			"gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0}
 	day = _safe_int(parsed.get("day", day), day)
 	var ph = parsed.get("phase", phase)
-	if typeof(ph) == TYPE_STRING and (ph == "DAY" or ph == "NIGHT" or ph == "DEFEAT" or ph == "VICTORY"):
-		phase = ph
+	if typeof(ph) == TYPE_STRING and (ph == "BATTLE" or ph == "DEFEAT" or ph == "VICTORY" or ph == "DAY" or ph == "NIGHT"):
+		if ph == "DAY" or ph == "NIGHT":
+			phase = "BATTLE"
+		else:
+			phase = ph
 	if parsed.has("victory_reached"):
 		victory_reached = _safe_bool(parsed.get("victory_reached", false), false)
 	else:
 		victory_reached = (phase == "VICTORY")
-	phase_time = _safe_float(parsed.get("phase_time", phase_time), phase_time)
+	wave_time = _safe_float(parsed.get("wave_time", parsed.get("phase_time", wave_time)), wave_time)
 	var nd = parsed.get("nodes", [])
 	if parsed.has("nodes") and typeof(nd) == TYPE_ARRAY:
 		nodes = []

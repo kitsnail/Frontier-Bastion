@@ -24,6 +24,19 @@ func _run() -> void:
 	check(m.flow[m.hq_cell.y][m.hq_cell.x] == 0, "flow field seeds HQ with distance 0")
 	check(m.flow[0][0] > 0, "flow field reaches the map corner")
 
+	# continuous battle starts with the first wave
+	check(m.phase == "BATTLE", "game starts in continuous battle phase")
+	check(m.wave == 1 and m.enemies.size() == 30, "first wave spawns 30 monsters")
+	var team0 := 0
+	var team1 := 0
+	for e in m.enemies:
+		if e.pos.x < 1.0:
+			team0 += 1
+		elif e.pos.x < 2.0:
+			team1 += 1
+	check(team0 == 15 and team1 == 15, "wave spawns two teams of 15")
+	check(m.enemies[0].pos.x <= 1.5, "enemies enter from the left edge")
+
 	# outpost is on screen and above the bottom build palette
 	m.shake = 0.0
 	var off0: Vector2 = m._world_offset()
@@ -51,7 +64,8 @@ func _run() -> void:
 	check(m.flow[wall.y][wall.x] == -1, "wall cell is excluded from the flow field")
 
 	# an enemy whose path is blocked attacks the wall instead of walking through
-	m.phase = "NIGHT"
+	m.enemies.clear()
+	m.phase = "BATTLE"
 	var hp_before: float = m.buildings[wall].hp
 	m.enemies.append({"pos": Vector2(wall.x + 1.5, wall.y + 0.5), "hp": 4000.0, "max": 4000.0,
 		"damage": 60.0, "speed": 0.0, "kind": "walker", "slow": 0.0})
@@ -73,9 +87,8 @@ func _run() -> void:
 
 	# spawned waves advance toward the HQ and deal damage
 	m.enemies.clear()
-	for i in 40:
-		m._spawn_enemy()
-	check(m.enemies.size() == 40, "enemy spawning works")
+	m._spawn_wave(1)
+	check(m.enemies.size() == 30, "wave spawning produces 30 monsters")
 	var hq_before: float = m.buildings[m.hq_cell].hp
 	for i in 1500:
 		m._simulate(1.0 / 60.0)
@@ -132,8 +145,8 @@ func _run() -> void:
 	m.upgrades["outpost_capacity"] = 1
 	m.nodes[0].amount = 42
 	m.day = 4
-	m.phase = "NIGHT"
-	m.phase_time = 12.5
+	m.phase = "BATTLE"
+	m.wave_time = 12.5
 	m._save_game()
 
 	m.player = Vector2(0.0, 0.0)
@@ -146,8 +159,8 @@ func _run() -> void:
 	m.upgrades["outpost_capacity"] = 0
 	m.nodes[0].amount = 100
 	m.day = 99
-	m.phase = "DAY"
-	m.phase_time = 30.0
+	m.phase = "BATTLE"
+	m.wave_time = 30.0
 	m._load_game()
 
 	check(m.player.distance_to(Vector2(12.25, 8.5)) < 0.001, "save/load restores player position")
@@ -158,7 +171,7 @@ func _run() -> void:
 	check(m.upgrades["tower_damage"] == 2 and m.upgrades["outpost_capacity"] == 1,
 		"save/load restores upgrades")
 	check(m.nodes[0].amount == 42, "save/load restores node amounts")
-	check(m.day == 4 and m.phase == "NIGHT" and absf(m.phase_time - 12.5) < 0.01,
+	check(m.day == 4 and m.phase == "BATTLE" and absf(m.wave_time - 12.5) < 0.01,
 		"save/load restores day, phase and timer")
 	check(typeof(m.resources["wood"]) == TYPE_INT and typeof(m.upgrades["tower_damage"]) == TYPE_INT,
 		"resources and upgrades are ints after load")
@@ -185,10 +198,12 @@ func _run() -> void:
 	m._try_place(Vector2i(10, 19))
 	check(m.buildings.has(Vector2i(10, 19)), "tower is allowed after the outpost is destroyed")
 	var metal_before: int = m.resources["metal"]
-	m.phase = "NIGHT"
-	m.phase_time = 0.0
-	m._switch_phase()
-	check(m.resources["metal"] == metal_before, "destroyed outpost gives no dawn metal bonus")
+	m.phase = "BATTLE"
+	m.wave = 1
+	m.wave_time = 0.0
+	m.victory_reached = false
+	m._advance_wave()
+	check(m.resources["metal"] == metal_before, "destroyed outpost gives no wave metal bonus")
 
 	# malformed save does not crash the loader
 	var f := FileAccess.open("user://frontier_save.json", FileAccess.WRITE)
@@ -291,7 +306,7 @@ func _run() -> void:
 		}))
 		f5.close()
 	m._load_game()
-	check(m.phase == "DAY", "malformed phase keeps a valid phase")
+	check(m.phase == "BATTLE", "malformed phase keeps a valid phase")
 	check(m.nodes.size() == 1 and m.nodes[0].kind == "wood",
 		"malformed node kind defaults to wood")
 
@@ -330,19 +345,39 @@ func _run() -> void:
 	check(m.buildings.has(m.outpost_cell) and m.buildings[m.outpost_cell].hp > 0.0,
 		"v1 migration keeps a healthy outpost over a destroyed one")
 
-	# victory after surviving the final wave
+	# later waves are stronger than earlier waves
+	m.enemies.clear()
+	m._spawn_enemy_at(Vector2(0, 0), "walker", 1)
+	var hp1: float = m.enemies[0].hp
+	var dmg1: float = m.enemies[0].damage
+	m.enemies.clear()
+	m._spawn_enemy_at(Vector2(0, 0), "walker", 2)
+	check(m.enemies[0].hp > hp1 and m.enemies[0].damage > dmg1,
+		"wave 2 is stronger than wave 1")
+
+	# fifth wave adds one boss, and clearing it triggers victory
 	m.buildings[m.hq_cell] = {"kind": "HQ", "hp": 1000.0, "max": 1000.0}
-	m.wave = m.WIN_WAVES
-	m.phase = "NIGHT"
-	m.phase_time = 0.0
+	m.enemies.clear()
+	m.wave = 4
+	m.phase = "BATTLE"
 	m.paused = false
-	m._switch_phase()
-	check(m.phase == "VICTORY", "surviving the final wave triggers victory")
+	m.victory_reached = false
+	m._advance_wave()
+	check(m.wave == m.WIN_WAVES and m.enemies.size() == 31,
+		"fifth wave spawns 30 monsters plus one boss")
+	var bosses := 0
+	for e in m.enemies:
+		if e.kind == "boss":
+			bosses += 1
+	check(bosses == 1, "fifth wave has exactly one boss")
+	m.enemies.clear()
+	m._check_victory()
+	check(m.phase == "VICTORY", "clearing the final wave triggers victory")
 	check(m.paused == true, "victory pauses the game")
 
 	# victory phase round-trips through save/load
 	m._save_game()
-	m.phase = "DAY"
+	m.phase = "BATTLE"
 	m.paused = false
 	m._load_game()
 	check(m.phase == "VICTORY" and m.paused == true, "save/load restores victory state")
@@ -353,29 +388,29 @@ func _run() -> void:
 	m.victory_reached = true
 	m.wave = m.WIN_WAVES
 	m._continue_after_victory()
-	check(m.phase == "DAY" and m.paused == false, "continue after victory resumes play")
-	m.phase_time = 0.0
-	m._switch_phase()
-	m.phase_time = 0.0
-	m._switch_phase()
-	check(m.phase == "DAY", "continued game does not re-trigger victory")
+	check(m.phase == "BATTLE" and m.paused == false, "continue after victory resumes play")
+	m.wave_time = 0.0
+	m._advance_wave()
+	check(m.phase == "BATTLE", "continued game does not re-trigger victory")
 	check(m.wave == m.WIN_WAVES + 1, "continued game advances the wave")
 
 	# save/load preserves the continued-victory flag
-	m.phase = "DAY"
+	m.phase = "BATTLE"
 	m.wave = m.WIN_WAVES
 	m.victory_reached = true
 	m.paused = false
+	m.wave_time = 30.0
 	m._save_game()
 	m.victory_reached = false
 	m._load_game()
-	check(m.phase == "DAY" and m.victory_reached == true,
+	check(m.phase == "BATTLE" and m.victory_reached == true,
 		"save/load preserves continued victory state")
 
-	# restart resets the whole run
+	# restart resets the whole run and spawns the first wave
 	m._reset_game()
-	check(m.phase == "DAY" and m.paused == false and m.wave == 0 and m.day == 1,
+	check(m.phase == "BATTLE" and m.paused == false and m.wave == 1 and m.day == 1,
 		"restart resets phase, wave and day")
+	check(m.enemies.size() == 30, "restart spawns the first wave")
 	check(m.resources.wood == 90 and m.resources.stone == 70 and m.resources.metal == 35,
 		"restart resets resources")
 	check(m.buildings.has(m.hq_cell) and m.buildings[m.hq_cell].hp == 1000.0,
@@ -390,15 +425,17 @@ func _run() -> void:
 	m.wave = m.WIN_WAVES
 	m.end_buttons = [{"rect": Rect2(0, 0, 100, 30), "action": "restart"}]
 	m._on_left_click(Vector2(50, 15))
-	check(m.phase == "DAY" and m.wave == 0, "clicking restart in the settlement menu restarts")
+	check(m.phase == "BATTLE" and m.wave == 1, "clicking restart in the settlement menu restarts")
 
 	# destroyed HQ takes precedence over victory
 	m.buildings[m.hq_cell] = {"kind": "HQ", "hp": 0.0, "max": 1000.0}
 	m.wave = m.WIN_WAVES
-	m.phase = "NIGHT"
-	m.phase_time = 0.0
+	m.phase = "BATTLE"
+	m.wave_time = 0.0
 	m.paused = false
-	m._switch_phase()
+	m.victory_reached = false
+	m.enemies.clear()
+	m._simulate(0.0)
 	check(m.phase == "DEFEAT", "destroyed HQ takes precedence over victory")
 
 	DirAccess.remove_absolute("user://frontier_save.json")

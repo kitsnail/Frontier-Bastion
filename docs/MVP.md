@@ -6,10 +6,10 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 
 ## Core loop
 
-- **Day phase**: move, gather wood/stone/metal, build/upgrade, repair walls.
-- **Night phase**: enemies spawn in escalating waves, towers shoot, walls block, HQ must survive.
+- **Continuous battle**: move, gather wood/stone/metal, build/upgrade, repair walls while waves arrive.
+- **Waves**: every 60 seconds a wave of 30 enemies spawns from the left edge in two teams. Later waves have higher HP, damage and speed; wave 5 adds one boss.
 - **Expansion**: one outpost contributes resources and limited defense.
-- **Victory**: survive 5 waves; a settlement screen shows day, wave, HQ health and resources, with continue/restart/load/exit actions. Continuing after victory keeps the run going without re-triggering victory.
+- **Victory**: clear wave 5; a settlement screen shows wave, HQ health and resources, with continue/restart/load/exit actions. Continuing after victory keeps the run going without re-triggering victory.
 - **Failure**: HQ destroyed ends the run; the same settlement menu offers restart/load/exit.
 
 ## Controls
@@ -49,17 +49,18 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 
 ## Enemies
 
-- Walker, fast runner, wall-breaker.
-- Waves spawn at night; count and HP escalate by day.
+- Walker, fast runner, wall-breaker, boss.
+- Each wave spawns 30 enemies from the left in two teams; HP, damage and speed escalate by wave; wave 5 adds one boss.
 - Custom enemy manager; enemies are drawn as textured sprites in a single `_draw` pass; no per-enemy CharacterBody2D.
 - Projectiles are stored in an array and rendered as arrow sprites; tower targeting uses distance checks.
 
-## Day/night
+## Waves
 
-- Discrete phases with countdown.
-- Day: gather/build/upgrade. Night: defend.
+- Continuous battle; no day/night switching.
+- 60-second wave timer; 30 enemies per wave enter from the left edge in two teams.
+- Wave N+1 scales HP, damage and speed; wave 5 adds one boss.
 - Pause available at any time.
-- Visual tint and lighting shift between phases.
+- Warm visual tint remains constant.
 
 ## Upgrades
 
@@ -85,7 +86,8 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 - `godot --headless --path . --script res://tests/smoke.gd` passes.
 - Game launches and is playable with the controls above.
 - Save/load round-trips player position, wave, pause state, resources, upgrades, nodes, buildings, day, phase, and timer.
-- Surviving the final wave triggers victory; a destroyed HQ triggers defeat; victory state round-trips through save/load.
+- Every 60 seconds a wave of 30 enemies spawns from the left in two teams; wave N+1 is stronger; wave 5 adds one boss.
+- Clearing wave 5 triggers victory; a destroyed HQ triggers defeat; victory state round-trips through save/load.
 - Victory/defeat settlement menu supports continue, restart, load and exit; restart resets the run; continuing after victory does not re-trigger victory.
 - No obvious runtime errors in a 5-minute headless run.
 - macOS export builds and runs headless with textures loaded from imported resources.
