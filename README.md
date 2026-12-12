@@ -41,6 +41,20 @@ godot --path .
 godot --headless --path . --script res://tests/smoke.gd
 ```
 
+## 打包 macOS
+
+先安装 Godot 4.7.2 导出模板，然后：
+
+```bash
+godot --headless --path . --export-release "macOS" build/FrontierBastion.app
+```
+
+`export_presets.cfg` 已包含 macOS 预设；`build/` 已加入 `.gitignore`。
+
+## CI
+
+`.github/workflows/smoke.yml` 会在 push / PR 时下载 Godot 4.7.2，并运行 smoke 测试与 300 帧 headless 检查。
+
 ## 状态
 
 可玩的 MVP：镜头跟随玩家、昼夜波次、流场战斗、六项升级、哨站塔位、生成的音效、粒子、屏幕震动，以及运行时 PNG 美术。界面为中文，怪物统一从左侧来袭；守住 5 波后进入胜利结算，总部被摧毁则进入失败结算。
