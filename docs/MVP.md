@@ -9,6 +9,7 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 - **Day phase**: move, gather wood/stone/metal, build/upgrade, repair walls.
 - **Night phase**: enemies spawn in escalating waves, towers shoot, walls block, HQ must survive.
 - **Expansion**: one outpost contributes resources and limited defense.
+- **Victory**: survive 5 waves; a settlement screen shows day, wave, HQ health and resources.
 - **Failure**: HQ destroyed ends the run; upgrades and meta progress persist.
 
 ## Controls
@@ -83,5 +84,6 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 - `godot --headless --path . --script res://tests/smoke.gd` passes.
 - Game launches and is playable with the controls above.
 - Save/load round-trips player position, wave, pause state, resources, upgrades, nodes, buildings, day, phase, and timer.
+- Surviving the final wave triggers victory; a destroyed HQ triggers defeat; victory state round-trips through save/load.
 - No obvious runtime errors in a 5-minute headless run.
 - Target 60 FPS on Apple Silicon with a few hundred enemies; benchmark and tune.

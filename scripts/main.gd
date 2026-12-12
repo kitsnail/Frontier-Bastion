@@ -8,6 +8,7 @@ const TILE := 32
 const MAP_SIZE := Vector2(COLS * TILE, ROWS * TILE)
 const HUD_H := 104
 const SIDEBAR_W := 260.0
+const WIN_WAVES := 5
 const SAVE_PATH := "user://frontier_save.json"
 const TEX_DIR := "res://assets/generated/"
 
@@ -392,6 +393,11 @@ func _recompute_flow() -> void:
 			queue.append(n)
 
 func _switch_phase() -> void:
+	if buildings.has(hq_cell) and buildings[hq_cell].hp <= 0.0:
+		phase = "DEFEAT"
+		paused = true
+		_toast("总部被摧毁")
+		return
 	if phase == "DAY":
 		phase = "NIGHT"
 		phase_time = 45.0
@@ -409,7 +415,12 @@ func _switch_phase() -> void:
 			var bonus: int = 5 + int(upgrades.outpost_capacity) * 3
 			resources.metal += bonus
 			_add_float("+%d 金属" % bonus, Vector2(outpost_cell) + Vector2(0.5, 0.5), Color("#8fd0e8"))
-		_toast("黎明 第 %02d 天" % day)
+		if wave >= WIN_WAVES:
+			phase = "VICTORY"
+			paused = true
+			_toast("胜利 - 守住 %d 波" % WIN_WAVES)
+		else:
+			_toast("黎明 第 %02d 天" % day)
 		_save_game()
 
 # ------------------------------------------------------------------- effects
@@ -808,8 +819,8 @@ func _draw_hud() -> void:
 
 	var cx := vs.x * 0.5
 	draw_string(font, Vector2(cx - 130, 34), "第 %02d 天" % day, HORIZONTAL_ALIGNMENT_CENTER, 260, 24, Color("#f4d38b"))
-	var pc := Color("#6fd2a8") if phase == "DAY" else Color("#e0708a")
-	var phase_cn: String = {"DAY": "白天", "NIGHT": "夜晚", "DEFEAT": "失败"}.get(phase, phase)
+	var pc := Color("#6fd2a8") if phase == "DAY" else (Color("#ffe39a") if phase == "VICTORY" else Color("#e0708a"))
+	var phase_cn: String = {"DAY": "白天", "NIGHT": "夜晚", "DEFEAT": "失败", "VICTORY": "胜利"}.get(phase, phase)
 	draw_string(font, Vector2(cx - 130, 54), phase_cn, HORIZONTAL_ALIGNMENT_CENTER, 260, 13, pc)
 	var total := 45.0 if phase == "NIGHT" else 30.0
 	var frac: float = clampf(phase_time / total, 0.0, 1.0)
@@ -825,7 +836,7 @@ func _draw_hud() -> void:
 	draw_rect(Rect2(rx, 62, 220, 10), Color("#2a2342"))
 	draw_rect(Rect2(rx, 62, 220 * hf, 10), Color("#6fd2a8").lerp(Color("#e0708a"), 1.0 - hf))
 	draw_string(font, Vector2(rx, 88), "总部 %d/%d" % [int(hq.hp), int(hq.max)], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.8))
-	if paused:
+	if paused and phase != "VICTORY" and phase != "DEFEAT":
 		draw_string(font, Vector2(rx + 234, 34), "暂停", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#ffe3ad"))
 
 	var bw := 240.0
@@ -874,6 +885,21 @@ func _draw_hud() -> void:
 				info += "   " + " ".join(parts)
 			draw_string(font, r.position + Vector2(10, 28), info, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#9a8fc0") if afford else Color("#e0708a"))
 
+func _draw_end_screen(vs: Vector2, title: String, subtitle: String, color: Color) -> void:
+	draw_rect(Rect2(0, 0, vs.x, vs.y), Color(0.05, 0.02, 0.06, 0.55))
+	var cx := vs.x * 0.5
+	var panel := Rect2(cx - 320, vs.y * 0.5 - 80, 640, 200)
+	draw_rect(panel, Color(0.05, 0.02, 0.06, 0.72))
+	draw_rect(panel, Color(1, 1, 1, 0.08), false, 1.0)
+	draw_string(font, Vector2(cx - 300, vs.y * 0.5 - 50), title, HORIZONTAL_ALIGNMENT_CENTER, 600, 44, color)
+	draw_string(font, Vector2(cx - 300, vs.y * 0.5 - 10), subtitle, HORIZONTAL_ALIGNMENT_CENTER, 600, 18, Color("#f2ecff"))
+	var hq: Dictionary = buildings[hq_cell]
+	var stats := "第 %d 天  |  第 %d 波  |  总部 %d/%d" % [day, wave, int(hq.hp), int(hq.max)]
+	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 24), stats, HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#9a8fc0"))
+	var res := "木材 %d   石头 %d   金属 %d" % [resources.wood, resources.stone, resources.metal]
+	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 50), res, HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#9a8fc0"))
+	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 80), "F9 读取  -  Esc 退出", HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#f2ecff"))
+
 func _draw_overlays() -> void:
 	var vs := _view_size()
 	if toast_life > 0.0:
@@ -882,9 +908,9 @@ func _draw_overlays() -> void:
 		c.a = a
 		draw_string(font, Vector2(vs.x * 0.5 - 300, HUD_H + 60), toast, HORIZONTAL_ALIGNMENT_CENTER, 600, 26, c)
 	if phase == "DEFEAT":
-		draw_rect(Rect2(0, 0, vs.x, vs.y), Color(0.05, 0.02, 0.06, 0.55))
-		draw_string(font, Vector2(vs.x * 0.5 - 300, vs.y * 0.5 - 10), "总部被摧毁", HORIZONTAL_ALIGNMENT_CENTER, 600, 44, Color("#ff8d86"))
-		draw_string(font, Vector2(vs.x * 0.5 - 300, vs.y * 0.5 + 34), "F9 读取  -  Esc 退出", HORIZONTAL_ALIGNMENT_CENTER, 600, 18, Color("#f2ecff"))
+		_draw_end_screen(vs, "总部被摧毁", "第 %d 天  |  第 %d 波" % [day, wave], Color("#ff8d86"))
+	elif phase == "VICTORY":
+		_draw_end_screen(vs, "胜利", "守住 %d 波" % WIN_WAVES, Color("#ffe39a"))
 	elif paused:
 		draw_rect(Rect2(0, 0, vs.x, vs.y), Color(0.04, 0.03, 0.09, 0.45))
 		draw_string(font, Vector2(vs.x * 0.5 - 300, vs.y * 0.5), "暂停", HORIZONTAL_ALIGNMENT_CENTER, 600, 40, Color("#ffe3ad"))
@@ -975,7 +1001,7 @@ func _load_game() -> void:
 			"gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0}
 	day = _safe_int(parsed.get("day", day), day)
 	var ph = parsed.get("phase", phase)
-	if typeof(ph) == TYPE_STRING and (ph == "DAY" or ph == "NIGHT" or ph == "DEFEAT"):
+	if typeof(ph) == TYPE_STRING and (ph == "DAY" or ph == "NIGHT" or ph == "DEFEAT" or ph == "VICTORY"):
 		phase = ph
 	phase_time = _safe_float(parsed.get("phase_time", phase_time), phase_time)
 	var nd = parsed.get("nodes", [])

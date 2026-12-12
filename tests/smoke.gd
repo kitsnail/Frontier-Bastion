@@ -330,6 +330,32 @@ func _run() -> void:
 	check(m.buildings.has(m.outpost_cell) and m.buildings[m.outpost_cell].hp > 0.0,
 		"v1 migration keeps a healthy outpost over a destroyed one")
 
+	# victory after surviving the final wave
+	m.buildings[m.hq_cell] = {"kind": "HQ", "hp": 1000.0, "max": 1000.0}
+	m.wave = m.WIN_WAVES
+	m.phase = "NIGHT"
+	m.phase_time = 0.0
+	m.paused = false
+	m._switch_phase()
+	check(m.phase == "VICTORY", "surviving the final wave triggers victory")
+	check(m.paused == true, "victory pauses the game")
+
+	# victory phase round-trips through save/load
+	m._save_game()
+	m.phase = "DAY"
+	m.paused = false
+	m._load_game()
+	check(m.phase == "VICTORY" and m.paused == true, "save/load restores victory state")
+
+	# destroyed HQ takes precedence over victory
+	m.buildings[m.hq_cell] = {"kind": "HQ", "hp": 0.0, "max": 1000.0}
+	m.wave = m.WIN_WAVES
+	m.phase = "NIGHT"
+	m.phase_time = 0.0
+	m.paused = false
+	m._switch_phase()
+	check(m.phase == "DEFEAT", "destroyed HQ takes precedence over victory")
+
 	DirAccess.remove_absolute("user://frontier_save.json")
 	print("SMOKE RESULT: %d failure(s)" % fails)
 	quit(1 if fails > 0 else 0)
