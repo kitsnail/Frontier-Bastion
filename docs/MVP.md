@@ -9,8 +9,8 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 - **Day phase**: move, gather wood/stone/metal, build/upgrade, repair walls.
 - **Night phase**: enemies spawn in escalating waves, towers shoot, walls block, HQ must survive.
 - **Expansion**: one outpost contributes resources and limited defense.
-- **Victory**: survive 5 waves; a settlement screen shows day, wave, HQ health and resources.
-- **Failure**: HQ destroyed ends the run; upgrades and meta progress persist.
+- **Victory**: survive 5 waves; a settlement screen shows day, wave, HQ health and resources, with continue/restart/load/exit actions. Continuing after victory keeps the run going without re-triggering victory.
+- **Failure**: HQ destroyed ends the run; the same settlement menu offers restart/load/exit.
 
 ## Controls
 
@@ -21,7 +21,8 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 - Right click: cancel placement.
 - `1`–`6`: select MOVE / wood wall / stone wall / arrow / cannon / slow tower.
 - `Space`: pause.
-- `Esc`: menu / quit.
+- `Esc`: save and quit.
+- After victory/defeat: a Red Alert-style settlement menu with `继续防守`, `重新开始`, `读取存档`, `退出游戏`. Keyboard: `C` continue, `R`/`N` restart, `F9` load, `Esc` quit.
 - `B`: hide/show the build palette; `U`: hide/show the upgrade panel. Both live in a right sidebar outside the map, with tabs to switch between them.
 
 ## Map and pathfinding
@@ -85,6 +86,7 @@ A playable, good-looking 2D desktop MVP built with Godot 4.7.2. The agent team o
 - Game launches and is playable with the controls above.
 - Save/load round-trips player position, wave, pause state, resources, upgrades, nodes, buildings, day, phase, and timer.
 - Surviving the final wave triggers victory; a destroyed HQ triggers defeat; victory state round-trips through save/load.
+- Victory/defeat settlement menu supports continue, restart, load and exit; restart resets the run; continuing after victory does not re-trigger victory.
 - No obvious runtime errors in a 5-minute headless run.
 - macOS export builds and runs headless with textures loaded from imported resources.
 - GitHub Actions smoke workflow runs on push / PR.

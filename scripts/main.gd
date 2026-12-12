@@ -71,11 +71,13 @@ var phase_time := 30.0
 var paused := false
 var selected_build := 0
 var wave := 0
+var victory_reached := false
 var shake := 0.0
 
 var hover_cell := Vector2i(-1, -1)
 var build_buttons: Array = []
 var upgrade_buttons: Array = []
+var end_buttons: Array = []
 var show_upgrades := true
 var show_builds := true
 var sidebar_tab := "build"
@@ -415,9 +417,10 @@ func _switch_phase() -> void:
 			var bonus: int = 5 + int(upgrades.outpost_capacity) * 3
 			resources.metal += bonus
 			_add_float("+%d 金属" % bonus, Vector2(outpost_cell) + Vector2(0.5, 0.5), Color("#8fd0e8"))
-		if wave >= WIN_WAVES:
+		if wave >= WIN_WAVES and not victory_reached:
 			phase = "VICTORY"
 			paused = true
+			victory_reached = true
 			_toast("胜利 - 守住 %d 波" % WIN_WAVES)
 		else:
 			_toast("黎明 第 %02d 天" % day)
@@ -452,6 +455,19 @@ func _toast(text: String) -> void:
 # -------------------------------------------------------------------- input
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
+		if phase == "VICTORY" or phase == "DEFEAT":
+			if event.keycode == KEY_C and phase == "VICTORY":
+				_continue_after_victory()
+			elif event.keycode == KEY_R or event.keycode == KEY_N:
+				_reset_game()
+			elif event.keycode == KEY_F9:
+				_load_game()
+				_recompute_flow()
+				_toast("已读取")
+			elif event.keycode == KEY_ESCAPE:
+				_save_game()
+				get_tree().quit()
+			return
 		if event.keycode == KEY_SPACE:
 			paused = not paused
 		elif event.keycode == KEY_ESCAPE:
@@ -483,6 +499,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_on_left_click(event.position)
 
 func _on_left_click(pos: Vector2) -> void:
+	if phase == "VICTORY" or phase == "DEFEAT":
+		for b in end_buttons:
+			if b.rect.has_point(pos):
+				_end_action(b.action)
+				return
+		return
 	for t in sidebar_tabs:
 		if t.rect.has_point(pos):
 			sidebar_tab = t.tab
@@ -499,6 +521,62 @@ func _on_left_click(pos: Vector2) -> void:
 	if pos.x >= vs.x - SIDEBAR_W and pos.y >= HUD_H:
 		return
 	_click_cell(_mouse_cell(pos))
+
+func _end_action(action: String) -> void:
+	match action:
+		"continue":
+			_continue_after_victory()
+		"restart":
+			_reset_game()
+		"load":
+			_load_game()
+			_recompute_flow()
+			_toast("已读取")
+		"exit":
+			_save_game()
+			get_tree().quit()
+
+func _continue_after_victory() -> void:
+	if phase != "VICTORY":
+		return
+	victory_reached = true
+	phase = "DAY"
+	paused = false
+	phase_time = 30.0
+	toast = ""
+	toast_life = 0.0
+	_toast("继续防守 - 第 %02d 波" % wave)
+	_save_game()
+
+func _reset_game() -> void:
+	hq_cell = Vector2i(20, 15)
+	outpost_cell = Vector2i(7, 19)
+	_init_buildings()
+	_init_resources()
+	enemies.clear()
+	projectiles.clear()
+	floaters.clear()
+	particles.clear()
+	resources = {"wood": 90, "stone": 70, "metal": 35}
+	upgrades = {"wall_tier": 1, "tower_damage": 0, "tower_range": 0,
+		"gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0}
+	player = Vector2(19.5, 16.0)
+	cam = player * TILE
+	move_target = Vector2(-1, -1)
+	phase = "DAY"
+	day = 1
+	phase_time = 30.0
+	paused = false
+	selected_build = 0
+	wave = 0
+	victory_reached = false
+	shake = 0.0
+	toast = ""
+	toast_life = 0.0
+	hover_cell = Vector2i(-1, -1)
+	_recompute_flow()
+	_save_game()
+	_toast("新游戏开始")
 
 func _click_cell(cell: Vector2i) -> void:
 	if cell.x < 0 or cell.y < 0 or cell.x >= COLS or cell.y >= ROWS:
@@ -904,6 +982,7 @@ func _draw_hud() -> void:
 			draw_string(font, Vector2(sx + 10, by + 10), "升级面板已隐藏 (U)", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
 
 func _draw_end_screen(vs: Vector2, title: String, subtitle: String, color: Color) -> void:
+	end_buttons = []
 	draw_rect(Rect2(0, 0, vs.x, vs.y), Color(0.05, 0.02, 0.06, 0.55))
 	var cx := vs.x * 0.5
 	var panel := Rect2(cx - 320, vs.y * 0.5 - 80, 640, 200)
@@ -916,7 +995,25 @@ func _draw_end_screen(vs: Vector2, title: String, subtitle: String, color: Color
 	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 24), stats, HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#9a8fc0"))
 	var res := "木材 %d   石头 %d   金属 %d" % [resources.wood, resources.stone, resources.metal]
 	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 50), res, HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#9a8fc0"))
-	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 80), "F9 读取  -  Esc 退出", HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#f2ecff"))
+
+	var actions: Array = []
+	if phase == "VICTORY":
+		actions = [["continue", "继续防守"], ["restart", "重新开始"], ["load", "读取存档"], ["exit", "退出游戏"]]
+	else:
+		actions = [["restart", "重新开始"], ["load", "读取存档"], ["exit", "退出游戏"]]
+	var bw := 130.0
+	var bh := 32.0
+	var gap := 10.0
+	var total_w := actions.size() * bw + (actions.size() - 1) * gap
+	var bx := cx - total_w * 0.5
+	var by := vs.y * 0.5 + 80.0
+	for i in actions.size():
+		var r := Rect2(bx + i * (bw + gap), by, bw, bh)
+		end_buttons.append({"rect": r, "action": actions[i][0]})
+		draw_rect(r, Color("#2a2342"))
+		draw_rect(r, Color("#8f7cf0"), false, 1.5)
+		draw_string(font, Vector2(r.position.x, r.position.y + 21), actions[i][1],
+			HORIZONTAL_ALIGNMENT_CENTER, bw, 14, Color("#f2ecff"))
 
 func _draw_overlays() -> void:
 	var vs := _view_size()
@@ -940,6 +1037,7 @@ func _save_game() -> void:
 		"player": {"x": player.x, "y": player.y},
 		"outpost_cell": {"x": outpost_cell.x, "y": outpost_cell.y},
 		"wave": wave,
+		"victory_reached": victory_reached,
 		"paused": paused,
 		"resources": resources,
 		"upgrades": upgrades,
@@ -1021,6 +1119,10 @@ func _load_game() -> void:
 	var ph = parsed.get("phase", phase)
 	if typeof(ph) == TYPE_STRING and (ph == "DAY" or ph == "NIGHT" or ph == "DEFEAT" or ph == "VICTORY"):
 		phase = ph
+	if parsed.has("victory_reached"):
+		victory_reached = _safe_bool(parsed.get("victory_reached", false), false)
+	else:
+		victory_reached = (phase == "VICTORY")
 	phase_time = _safe_float(parsed.get("phase_time", phase_time), phase_time)
 	var nd = parsed.get("nodes", [])
 	if parsed.has("nodes") and typeof(nd) == TYPE_ARRAY:

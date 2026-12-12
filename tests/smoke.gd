@@ -347,6 +347,51 @@ func _run() -> void:
 	m._load_game()
 	check(m.phase == "VICTORY" and m.paused == true, "save/load restores victory state")
 
+	# continuing after victory resumes play without re-triggering victory
+	m.phase = "VICTORY"
+	m.paused = true
+	m.victory_reached = true
+	m.wave = m.WIN_WAVES
+	m._continue_after_victory()
+	check(m.phase == "DAY" and m.paused == false, "continue after victory resumes play")
+	m.phase_time = 0.0
+	m._switch_phase()
+	m.phase_time = 0.0
+	m._switch_phase()
+	check(m.phase == "DAY", "continued game does not re-trigger victory")
+	check(m.wave == m.WIN_WAVES + 1, "continued game advances the wave")
+
+	# save/load preserves the continued-victory flag
+	m.phase = "DAY"
+	m.wave = m.WIN_WAVES
+	m.victory_reached = true
+	m.paused = false
+	m._save_game()
+	m.victory_reached = false
+	m._load_game()
+	check(m.phase == "DAY" and m.victory_reached == true,
+		"save/load preserves continued victory state")
+
+	# restart resets the whole run
+	m._reset_game()
+	check(m.phase == "DAY" and m.paused == false and m.wave == 0 and m.day == 1,
+		"restart resets phase, wave and day")
+	check(m.resources.wood == 90 and m.resources.stone == 70 and m.resources.metal == 35,
+		"restart resets resources")
+	check(m.buildings.has(m.hq_cell) and m.buildings[m.hq_cell].hp == 1000.0,
+		"restart restores the HQ")
+	check(m.buildings.has(m.outpost_cell) and m.buildings[m.outpost_cell].hp == 350.0,
+		"restart restores the outpost")
+	check(m.victory_reached == false, "restart clears the victory flag")
+
+	# clicking the settlement restart button restarts the run
+	m.phase = "VICTORY"
+	m.paused = true
+	m.wave = m.WIN_WAVES
+	m.end_buttons = [{"rect": Rect2(0, 0, 100, 30), "action": "restart"}]
+	m._on_left_click(Vector2(50, 15))
+	check(m.phase == "DAY" and m.wave == 0, "clicking restart in the settlement menu restarts")
+
 	# destroyed HQ takes precedence over victory
 	m.buildings[m.hq_cell] = {"kind": "HQ", "hp": 0.0, "max": 1000.0}
 	m.wave = m.WIN_WAVES
