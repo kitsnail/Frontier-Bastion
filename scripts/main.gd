@@ -847,7 +847,7 @@ func _draw_hud() -> void:
 
 	var rx := vs.x - 300.0
 	draw_string(font, Vector2(rx, 34), "第 %02d 波" % wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("#ffb45b"))
-	draw_string(font, Vector2(rx, 54), "敌人 %d" % enemies.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
+	draw_string(font, Vector2(rx, 54), "怪物 %d" % enemies.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
 	var hq: Dictionary = buildings[hq_cell]
 	var hf: float = clampf(hq.hp / hq.max, 0.0, 1.0)
 	draw_rect(Rect2(rx, 62, 220, 10), Color("#2a2342"))
