@@ -1,4 +1,7 @@
 .godot/
 export/
+build/
 *.tmp
+*.import
+*.uid
 .DS_Store

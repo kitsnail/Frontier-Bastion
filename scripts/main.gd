@@ -7,16 +7,18 @@ const ROWS := 30
 const TILE := 32
 const MAP_SIZE := Vector2(COLS * TILE, ROWS * TILE)
 const HUD_H := 104
+const SIDEBAR_W := 260.0
+const WIN_WAVES := 5
 const SAVE_PATH := "user://frontier_save.json"
 const TEX_DIR := "res://assets/generated/"
 
-const BUILD_NAMES := ["MOVE", "WOOD WALL", "STONE WALL", "ARROW TOWER", "CANNON TOWER", "SLOW TOWER"]
+const BUILD_NAMES := ["移动", "木墙", "石墙", "箭塔", "炮塔", "减速塔"]
 const BUILD_KINDS := ["", "WALL_WOOD", "WALL_STONE", "ARROW", "CANNON", "SLOW"]
 const BUILD_ICONS := ["", "wall_wood", "wall_stone", "tower_arrow", "tower_cannon", "tower_slow"]
 const BUILD_COSTS := [{}, {"wood": 12}, {"stone": 16}, {"wood": 25, "metal": 8}, {"stone": 30, "metal": 18}, {"stone": 20, "metal": 22}]
 
 const UPGRADE_IDS := ["wall_tier", "tower_damage", "tower_range", "gather_speed", "outpost_capacity", "repair_speed"]
-const UPGRADE_NAMES := ["WALL TIER", "TOWER DAMAGE", "TOWER RANGE", "GATHER SPEED", "OUTPOST CAP", "REPAIR SPEED"]
+const UPGRADE_NAMES := ["墙体等级", "塔伤害", "塔射程", "采集速度", "哨站容量", "修复速度"]
 const UPGRADE_BASE := {
 	"wall_tier": {"stone": 25},
 	"tower_damage": {"wood": 20, "metal": 10},
@@ -28,12 +30,14 @@ const UPGRADE_BASE := {
 const UPGRADE_MAX := {"wall_tier": 3, "tower_damage": 5, "tower_range": 5, "gather_speed": 5, "outpost_capacity": 5, "repair_speed": 5}
 
 const RES_COLORS := {"wood": Color("#c98a5a"), "stone": Color("#a8a6ad"), "metal": Color("#8fd0e8")}
-const RES_ICONS := {"wood": "tree", "stone": "rock", "metal": "berry"}
+const RES_ICONS := {"wood": "tree", "stone": "rock", "metal": "metal_ore"}
+const RES_NAMES := {"wood": "木材", "stone": "石头", "metal": "金属"}
+const RES_SHORT := {"wood": "木", "stone": "石", "metal": "金"}
 const KIND_ICONS := {
 	"HQ": "hq", "OUTPOST": "outpost", "WALL_WOOD": "wall_wood", "WALL_STONE": "wall_stone",
 	"ARROW": "tower_arrow", "CANNON": "tower_cannon", "SLOW": "tower_slow",
 }
-const ENEMY_ICONS := {"walker": "walker", "fast": "fast", "breaker": "breaker"}
+const ENEMY_ICONS := {"walker": "walker", "fast": "fast", "breaker": "breaker", "boss": "boss"}
 
 # ---------------------------------------------------------------------- state
 var rng := RandomNumberGenerator.new()
@@ -47,6 +51,7 @@ var headless := false
 var buildings: Dictionary = {}
 var nodes: Array = []
 var enemies: Array = []
+var spawn_queue: Array = []
 var projectiles: Array = []
 var floaters: Array = []
 var particles: Array = []
@@ -61,25 +66,32 @@ var move_target := Vector2(-1, -1)
 var hq_cell := Vector2i(20, 15)
 var outpost_cell := Vector2i(7, 19)
 
-var phase := "DAY"
+var phase := "BATTLE"
 var day := 1
-var phase_time := 30.0
+var wave_time := 60.0
 var paused := false
 var selected_build := 0
 var wave := 0
+var victory_reached := false
 var shake := 0.0
 
 var hover_cell := Vector2i(-1, -1)
 var build_buttons: Array = []
 var upgrade_buttons: Array = []
+var end_buttons: Array = []
 var show_upgrades := true
+var show_builds := true
+var sidebar_tab := "build"
+var sidebar_tabs: Array = []
 var toast := ""
 var toast_life := 0.0
 
 # ------------------------------------------------------------------- lifecycle
 func _ready() -> void:
 	rng.randomize()
-	font = ThemeDB.fallback_font
+	var sf := SystemFont.new()
+	sf.font_names = ["PingFang SC", "Heiti SC", "Hiragino Sans GB", "Microsoft YaHei", "Arial"]
+	font = sf
 	headless = DisplayServer.get_name() == "headless"
 	_load_textures()
 	_init_buildings()
@@ -87,17 +99,17 @@ func _ready() -> void:
 	_init_audio()
 	_load_game()
 	_recompute_flow()
+	if phase == "BATTLE" and wave == 0:
+		_toast("准备时间 - 先建造防御，第一波随后到来")
 	queue_redraw()
 
 func _load_textures() -> void:
 	for name in ["terrain", "hq", "outpost", "wall_wood", "wall_stone", "tower_arrow", "tower_cannon",
-			"tower_slow", "tree", "rock", "berry", "walker", "fast", "breaker", "arrow"]:
+			"tower_slow", "tree", "rock", "metal_ore", "walker", "fast", "breaker", "boss", "arrow"]:
 		var path: String = TEX_DIR + str(name) + ".png"
-		if not FileAccess.file_exists(path):
-			continue
-		var img := Image.load_from_file(path)
-		if img != null:
-			tex[name] = ImageTexture.create_from_image(img)
+		var res: Resource = load(path)
+		if res != null and res is Texture2D:
+			tex[name] = res
 
 func _init_buildings() -> void:
 	buildings = {
@@ -108,7 +120,7 @@ func _init_buildings() -> void:
 func _init_resources() -> void:
 	nodes = []
 	var kinds := ["wood", "stone", "metal"]
-	for i in [Vector2i(5, 5), Vector2i(11, 8), Vector2i(31, 6), Vector2i(35, 20), Vector2i(5, 20), Vector2i(14, 20), Vector2i(28, 20)]:
+	for i in [Vector2i(5, 9), Vector2i(13, 8), Vector2i(27, 9), Vector2i(32, 12), Vector2i(5, 20), Vector2i(14, 20), Vector2i(28, 20)]:
 		nodes.append({"cell": i, "kind": kinds[nodes.size() % 3], "amount": 100})
 
 func _init_audio() -> void:
@@ -170,12 +182,14 @@ func _play(name: String, pitch := 1.0) -> void:
 
 # ------------------------------------------------------------------ main loop
 func _process(delta: float) -> void:
-	if not paused and (phase == "DAY" or phase == "NIGHT"):
-		phase_time -= delta
+	if not paused and phase == "BATTLE":
+		wave_time -= delta
 		_move_player(delta)
 		_simulate(delta)
-		if phase_time <= 0.0:
-			_switch_phase()
+		if phase == "BATTLE" and wave_time <= 0.0 and (wave < WIN_WAVES or victory_reached):
+			_advance_wave()
+		if phase == "BATTLE":
+			_check_victory()
 	_update_particles(delta)
 	_update_camera(delta)
 	shake = maxf(0.0, shake - delta * 26.0)
@@ -208,9 +222,8 @@ func _update_camera(delta: float) -> void:
 	cam = cam.lerp(player * TILE, minf(1.0, delta * 6.0))
 
 func _simulate(delta: float) -> void:
-	if phase == "NIGHT":
-		if enemies.size() < 24 + day * 6 and enemies.size() < 400 and rng.randf() < delta * (0.7 + day * 0.05):
-			_spawn_enemy()
+	if phase == "BATTLE":
+		_update_spawns(delta)
 		_update_enemies(delta)
 		_tower_fire(delta)
 	for p in projectiles:
@@ -240,7 +253,7 @@ func _simulate(delta: float) -> void:
 			phase = "DEFEAT"
 			paused = true
 			shake = 12.0
-			_toast("HQ DESTROYED")
+			_toast("总部被摧毁")
 
 func _update_enemies(delta: float) -> void:
 	var hq_center := Vector2(hq_cell) + Vector2(0.5, 0.5)
@@ -310,27 +323,71 @@ func _destroy_building(cell: Vector2i) -> void:
 	_burst(c, Color("#ffb36a"), 14, 5.0)
 	shake = maxf(shake, 5.0)
 	_play("hit")
-	_add_float("BREACH", c, Color("#ff8d86"))
+	_add_float("防线缺口", c, Color("#ff8d86"))
 
-func _spawn_enemy() -> void:
-	var c := Vector2.ZERO
-	match rng.randi_range(0, 3):
-		0: c = Vector2(rng.randi_range(0, COLS - 1), 0)
-		1: c = Vector2(rng.randi_range(0, COLS - 1), ROWS - 1)
-		2: c = Vector2(0, rng.randi_range(0, ROWS - 1))
-		_: c = Vector2(COLS - 1, rng.randi_range(0, ROWS - 1))
-	var kind: String = ["walker", "fast", "breaker"][rng.randi_range(0, 2)]
-	var hp := 30.0 + day * 8.0
+func _spawn_wave(w: int) -> void:
+	# Queue the wave so monsters stream out of the left edge instead of all
+	# appearing at once. The two teams stay on horizontal lines flanking the axis.
+	spawn_queue.clear()
+	var delay := 0.0
+	for i in 15:
+		for team in 2:
+			var y := 14.0 if team == 0 else 16.0
+			spawn_queue.append({
+				"pos": Vector2(0.0, y),
+				"kind": _wave_kind(w, i),
+				"wave": w,
+				"delay": delay,
+			})
+			delay += 1.0
+	if w == WIN_WAVES:
+		spawn_queue.append({"pos": Vector2(0.0, 15.0), "kind": "boss", "wave": w, "delay": delay})
+
+func _update_spawns(delta: float) -> void:
+	if spawn_queue.is_empty():
+		return
+	var remaining := []
+	for item in spawn_queue:
+		item.delay -= delta
+		if item.delay <= 0.0:
+			_spawn_enemy_at(item.pos, item.kind, item.wave)
+		else:
+			remaining.append(item)
+	spawn_queue = remaining
+
+func _wave_kind(w: int, i: int) -> String:
+	var r := rng.randi_range(0, 99)
+	if w == 1:
+		return "walker"
+	if w == 2:
+		return "walker" if r < 80 else "fast"
+	if w == 3:
+		return "walker" if r < 60 else ("fast" if r < 85 else "breaker")
+	if w == 4:
+		return "walker" if r < 45 else ("fast" if r < 75 else "breaker")
+	return "walker" if r < 30 else ("fast" if r < 65 else "breaker")
+
+func _spawn_enemy_at(c: Vector2, kind: String, w: int) -> void:
+	var hp := 60.0 + w * 20.0
 	if kind == "breaker":
-		hp *= 1.6
+		hp *= 1.4
 	elif kind == "fast":
-		hp *= 0.75
+		hp *= 0.8
+	elif kind == "boss":
+		hp = 600.0 + w * 40.0
+	var damage := 1.0 + w * 0.5
+	if kind == "boss":
+		damage = 8.0 + w * 2.0
+	var speed := 0.35 if kind == "walker" else (0.55 if kind == "fast" else 0.25)
+	if kind == "boss":
+		speed = 0.18
+	speed *= 1.0 + (w - 1) * 0.06
 	enemies.append({
 		"pos": c + Vector2(0.5, 0.5),
 		"hp": hp,
 		"max": hp,
-		"damage": 8.0 + day,
-		"speed": 0.7 if kind == "walker" else (1.3 if kind == "fast" else 0.45),
+		"damage": damage,
+		"speed": speed,
 		"kind": kind,
 		"slow": 0.0,
 	})
@@ -389,25 +446,30 @@ func _recompute_flow() -> void:
 			flow[n.y][n.x] = flow[c.y][c.x] + 1
 			queue.append(n)
 
-func _switch_phase() -> void:
-	if phase == "DAY":
-		phase = "NIGHT"
-		phase_time = 45.0
-		wave += 1
-		_toast("WAVE %02d - HOLD THE LINE" % wave)
-		_play("wave")
-		shake = 6.0
-	else:
-		phase = "DAY"
-		day += 1
-		phase_time = 30.0
-		for n in nodes:
-			n.amount = 100
-		if buildings.has(outpost_cell) and buildings[outpost_cell].hp > 0.0:
-			var bonus: int = 5 + int(upgrades.outpost_capacity) * 3
-			resources.metal += bonus
-			_add_float("+%d METAL" % bonus, Vector2(outpost_cell) + Vector2(0.5, 0.5), Color("#8fd0e8"))
-		_toast("DAWN %02d" % day)
+func _advance_wave() -> void:
+	if wave >= WIN_WAVES and not victory_reached:
+		return
+	wave += 1
+	for n in nodes:
+		n.amount = 100
+	if wave > 1 and buildings.has(outpost_cell) and buildings[outpost_cell].hp > 0.0:
+		var bonus: int = 5 + int(upgrades.outpost_capacity) * 3
+		resources.metal += bonus
+		_add_float("+%d 金属" % bonus, Vector2(outpost_cell) + Vector2(0.5, 0.5), Color("#8fd0e8"))
+	_spawn_wave(wave)
+	wave_time = 60.0
+	var count := 30 + (1 if wave == WIN_WAVES else 0)
+	_toast("第 %02d 波 - %d 只怪物" % [wave, count])
+	_play("wave")
+	shake = 6.0
+	_save_game()
+
+func _check_victory() -> void:
+	if phase == "BATTLE" and wave >= WIN_WAVES and not victory_reached and enemies.is_empty() and spawn_queue.is_empty():
+		phase = "VICTORY"
+		paused = true
+		victory_reached = true
+		_toast("胜利 - 守住 %d 波" % WIN_WAVES)
 		_save_game()
 
 # ------------------------------------------------------------------- effects
@@ -439,6 +501,19 @@ func _toast(text: String) -> void:
 # -------------------------------------------------------------------- input
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
+		if phase == "VICTORY" or phase == "DEFEAT":
+			if event.keycode == KEY_C and phase == "VICTORY":
+				_continue_after_victory()
+			elif event.keycode == KEY_R or event.keycode == KEY_N:
+				_reset_game()
+			elif event.keycode == KEY_F9:
+				_load_game()
+				_recompute_flow()
+				_toast("已读取")
+			elif event.keycode == KEY_ESCAPE:
+				_save_game()
+				get_tree().quit()
+			return
 		if event.keycode == KEY_SPACE:
 			paused = not paused
 		elif event.keycode == KEY_ESCAPE:
@@ -446,13 +521,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_tree().quit()
 		elif event.keycode == KEY_F5:
 			_save_game()
-			_toast("SAVED")
+			_toast("已保存")
 		elif event.keycode == KEY_F9:
 			_load_game()
 			_recompute_flow()
-			_toast("LOADED")
+			_toast("已读取")
 		elif event.keycode == KEY_U:
 			show_upgrades = not show_upgrades
+		elif event.keycode == KEY_B:
+			show_builds = not show_builds
 		elif event.keycode == KEY_R:
 			_repair_nearest()
 		elif event.keycode >= KEY_1 and event.keycode <= KEY_6:
@@ -468,6 +545,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			_on_left_click(event.position)
 
 func _on_left_click(pos: Vector2) -> void:
+	if phase == "VICTORY" or phase == "DEFEAT":
+		for b in end_buttons:
+			if b.rect.has_point(pos):
+				_end_action(b.action)
+				return
+		return
+	for t in sidebar_tabs:
+		if t.rect.has_point(pos):
+			sidebar_tab = t.tab
+			return
 	for b in upgrade_buttons:
 		if b.rect.has_point(pos):
 			_buy_upgrade(b.id)
@@ -476,7 +563,67 @@ func _on_left_click(pos: Vector2) -> void:
 		if b.rect.has_point(pos):
 			selected_build = b.index
 			return
+	var vs := _view_size()
+	if pos.x >= vs.x - SIDEBAR_W and pos.y >= HUD_H:
+		return
 	_click_cell(_mouse_cell(pos))
+
+func _end_action(action: String) -> void:
+	match action:
+		"continue":
+			_continue_after_victory()
+		"restart":
+			_reset_game()
+		"load":
+			_load_game()
+			_recompute_flow()
+			_toast("已读取")
+		"exit":
+			_save_game()
+			get_tree().quit()
+
+func _continue_after_victory() -> void:
+	if phase != "VICTORY":
+		return
+	victory_reached = true
+	phase = "BATTLE"
+	paused = false
+	wave_time = 60.0
+	toast = ""
+	toast_life = 0.0
+	_toast("继续防守 - 第 %02d 波" % wave)
+	_save_game()
+
+func _reset_game() -> void:
+	hq_cell = Vector2i(20, 15)
+	outpost_cell = Vector2i(7, 19)
+	_init_buildings()
+	_init_resources()
+	enemies.clear()
+	spawn_queue.clear()
+	projectiles.clear()
+	floaters.clear()
+	particles.clear()
+	resources = {"wood": 90, "stone": 70, "metal": 35}
+	upgrades = {"wall_tier": 1, "tower_damage": 0, "tower_range": 0,
+		"gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0}
+	player = Vector2(19.5, 16.0)
+	cam = player * TILE
+	move_target = Vector2(-1, -1)
+	phase = "BATTLE"
+	day = 1
+	wave_time = 60.0
+	paused = false
+	selected_build = 0
+	wave = 0
+	victory_reached = false
+	shake = 0.0
+	toast = ""
+	toast_life = 0.0
+	hover_cell = Vector2i(-1, -1)
+	_recompute_flow()
+	_save_game()
+	_toast("新游戏开始 - 准备时间 60 秒")
 
 func _click_cell(cell: Vector2i) -> void:
 	if cell.x < 0 or cell.y < 0 or cell.x >= COLS or cell.y >= ROWS:
@@ -486,7 +633,7 @@ func _click_cell(cell: Vector2i) -> void:
 			var g: int = mini(n.amount, 5 + upgrades.gather_speed * 2)
 			n.amount -= g
 			resources[n.kind] += g
-			_add_float("+%d %s" % [g, n.kind.to_upper()], Vector2(cell) + Vector2(0.5, 0.4), RES_COLORS[n.kind])
+			_add_float("+%d %s" % [g, RES_NAMES[n.kind]], Vector2(cell) + Vector2(0.5, 0.4), RES_COLORS[n.kind])
 			_burst(Vector2(cell) + Vector2(0.5, 0.5), RES_COLORS[n.kind], 8, 3.5)
 			_play("chop" if n.kind == "wood" else "mine")
 			return
@@ -533,10 +680,10 @@ func _try_place(cell: Vector2i) -> void:
 		var outpost_alive: bool = buildings.has(outpost_cell) and buildings[outpost_cell].hp > 0.0
 		var near_outpost: bool = outpost_alive and absi(cell.x - outpost_cell.x) <= 3 and absi(cell.y - outpost_cell.y) <= 3
 		if near_outpost and _outpost_tower_count() >= capacity:
-			_toast("OUTPOST SLOTS FULL")
+			_toast("哨站塔位已满")
 			return
 	if not _can_afford(cost):
-		_toast("NOT ENOUGH RESOURCES")
+		_toast("资源不足")
 		return
 	for k in cost:
 		resources[k] -= cost[k]
@@ -549,22 +696,22 @@ func _try_place(cell: Vector2i) -> void:
 		hp = 120.0
 	buildings[cell] = {"kind": kind, "hp": hp, "max": hp, "cool": 0.0}
 	_recompute_flow()
-	_add_float("BUILT", Vector2(cell) + Vector2(0.5, 0.4), Color("#9fe3b1"))
+	_add_float("建造完成", Vector2(cell) + Vector2(0.5, 0.4), Color("#9fe3b1"))
 	_burst(Vector2(cell) + Vector2(0.5, 0.5), Color("#c9b48a"), 8, 3.0)
 	_play("build")
 
 func _repair(cell: Vector2i) -> void:
 	var b: Dictionary = buildings[cell]
 	if b.hp >= b.max:
-		_add_float("INTACT", Vector2(cell) + Vector2(0.5, 0.4), Color("#9a8fc0"))
+		_add_float("完好无损", Vector2(cell) + Vector2(0.5, 0.4), Color("#9a8fc0"))
 		return
 	if resources.stone < 10:
-		_toast("NEED STONE TO REPAIR")
+		_toast("需要石头修复")
 		return
 	resources.stone -= 10
 	var heal: float = 40.0 + float(upgrades.repair_speed) * 25.0
 	b.hp = minf(b.max, b.hp + heal)
-	_add_float("+%d REPAIR" % int(heal), Vector2(cell) + Vector2(0.5, 0.4), Color("#9fe3b1"))
+	_add_float("+%d 修复" % int(heal), Vector2(cell) + Vector2(0.5, 0.4), Color("#9fe3b1"))
 	_burst(Vector2(cell) + Vector2(0.5, 0.5), Color("#9fe3b1"), 5, 2.5)
 	_play("build", 1.2)
 
@@ -582,7 +729,7 @@ func _repair_nearest() -> void:
 	if best.x >= 0:
 		_repair(best)
 	else:
-		_toast("NOTHING TO REPAIR")
+		_toast("没有可修复的建筑")
 
 func _upgrade_cost(id: String) -> Dictionary:
 	var out := {}
@@ -594,18 +741,18 @@ func _upgrade_cost(id: String) -> Dictionary:
 func _buy_upgrade(id: String) -> void:
 	var label: String = UPGRADE_NAMES[UPGRADE_IDS.find(id)]
 	if upgrades[id] >= UPGRADE_MAX[id]:
-		_toast("%s MAXED" % label)
+		_toast("%s 已满级" % label)
 		return
 	var cost := _upgrade_cost(id)
 	if not _can_afford(cost):
-		_toast("NOT ENOUGH RESOURCES")
+		_toast("资源不足")
 		return
 	for k in cost:
 		resources[k] -= cost[k]
 	upgrades[id] += 1
 	_play("upgrade")
 	shake = maxf(shake, 4.0)
-	_add_float("%s LV%d" % [label, upgrades[id]], Vector2(hq_cell) + Vector2(0.5, -0.3), Color("#ffe39a"))
+	_add_float("%s 等级%d" % [label, upgrades[id]], Vector2(hq_cell) + Vector2(0.5, -0.3), Color("#ffe39a"))
 	_burst(Vector2(hq_cell) + Vector2(0.5, 0.5), Color("#ffe39a"), 16, 6.0)
 
 # --------------------------------------------------------------- coordinates
@@ -614,12 +761,13 @@ func _view_size() -> Vector2:
 
 func _world_offset() -> Vector2:
 	var vs := _view_size()
-	var vc := Vector2(vs.x * 0.5, HUD_H + (vs.y - HUD_H) * 0.5)
+	var map_w := vs.x - SIDEBAR_W
+	var vc := Vector2(map_w * 0.5, HUD_H + (vs.y - HUD_H) * 0.5)
 	var c := cam
-	if MAP_SIZE.x <= vs.x:
+	if MAP_SIZE.x <= map_w:
 		c.x = MAP_SIZE.x * 0.5
 	else:
-		c.x = clampf(c.x, vc.x, MAP_SIZE.x - vs.x + vc.x)
+		c.x = clampf(c.x, vc.x, MAP_SIZE.x - map_w + vc.x)
 	var half_h := (vs.y - HUD_H) * 0.5
 	if MAP_SIZE.y <= vs.y - HUD_H:
 		c.y = MAP_SIZE.y * 0.5
@@ -654,16 +802,13 @@ func _draw() -> void:
 	_draw_player(off)
 	_draw_floaters(off)
 	var vs := _view_size()
-	if phase == "NIGHT":
-		draw_rect(Rect2(0, HUD_H, vs.x, vs.y - HUD_H), Color(0.10, 0.16, 0.42, 0.30))
-	else:
-		draw_rect(Rect2(0, HUD_H, vs.x, vs.y - HUD_H), Color(0.95, 0.78, 0.45, 0.07))
+	draw_rect(Rect2(0, HUD_H, vs.x, vs.y - HUD_H), Color(0.95, 0.78, 0.45, 0.07))
 	_draw_hud()
 	_draw_overlays()
 
 func _draw_terrain(off: Vector2) -> void:
 	var vs := _view_size()
-	draw_rect(Rect2(off, MAP_SIZE), Color("#232436"))
+	draw_rect(Rect2(off, MAP_SIZE), Color("#3d5a33"))
 	var x0 := maxi(0, int(floor((0.0 - off.x) / TILE)) - 1)
 	var x1 := mini(COLS - 1, int(ceil((vs.x - off.x) / TILE)) + 1)
 	var y0 := maxi(0, int(floor((HUD_H - off.y) / TILE)) - 1)
@@ -671,27 +816,29 @@ func _draw_terrain(off: Vector2) -> void:
 	for y in range(y0, y1 + 1):
 		for x in range(x0, x1 + 1):
 			var h := ((x * 73856093) ^ (y * 19349663)) & 7
-			var tint := Color(1, 1, 1).lerp(Color(0.82, 0.92, 0.84), h / 14.0)
-			if (x + y) % 2 == 0:
-				tint = tint.darkened(0.06)
-			_blit("terrain", Rect2(off + Vector2(x, y) * TILE - Vector2(1, 1), Vector2(TILE + 2, TILE + 2)), tint)
+			var tint := Color(1, 1, 1).lerp(Color(0.92, 0.98, 0.9), h / 14.0)
+			_blit("terrain", Rect2(off + Vector2(x, y) * TILE, Vector2(TILE, TILE)), tint)
 	for x in range(x0, x1 + 1):
 		if x % 10 == 0:
-			draw_line(Vector2(off.x + x * TILE, off.y), Vector2(off.x + x * TILE, off.y + MAP_SIZE.y), Color(1, 1, 1, 0.06), 1.0)
+			draw_line(Vector2(off.x + x * TILE, off.y), Vector2(off.x + x * TILE, off.y + MAP_SIZE.y), Color(1, 1, 1, 0.05), 1.0)
 	for y in range(y0, y1 + 1):
 		if y % 10 == 0:
-			draw_line(Vector2(off.x, off.y + y * TILE), Vector2(off.x + MAP_SIZE.x, off.y + y * TILE), Color(1, 1, 1, 0.06), 1.0)
+			draw_line(Vector2(off.x, off.y + y * TILE), Vector2(off.x + MAP_SIZE.x, off.y + y * TILE), Color(1, 1, 1, 0.05), 1.0)
+	draw_rect(Rect2(off, MAP_SIZE), Color("#1b2a1a"), false, 3.0)
 
 func _draw_nodes(off: Vector2) -> void:
 	for n in nodes:
 		var p := off + _center(n.cell) * TILE
 		draw_circle(p + Vector2(1, 3), 14.0, Color(0, 0, 0, 0.18))
-		_blit(RES_ICONS[n.kind], Rect2(p - Vector2(17, 17), Vector2(34, 34)))
+		_blit(RES_ICONS[n.kind], Rect2(p - Vector2(16, 16), Vector2(32, 32)))
+		var label := "%s %d" % [RES_NAMES[n.kind], n.amount]
+		var w := 56.0
+		draw_rect(Rect2(p.x - w * 0.5, p.y + 17, w, 14), Color(0, 0, 0, 0.55))
+		draw_string(font, Vector2(p.x - w * 0.5, p.y + 28), label, HORIZONTAL_ALIGNMENT_CENTER, w, 10, Color(1, 1, 1, 0.9))
 		if n.amount > 0:
 			var frac := float(n.amount) / 100.0
-			draw_rect(Rect2(p.x - 14, p.y + 15, 28, 4), Color(0, 0, 0, 0.45))
-			draw_rect(Rect2(p.x - 14, p.y + 15, 28 * frac, 4), RES_COLORS[n.kind])
-			draw_string(font, Vector2(p.x - 16, p.y + 12), "%d" % n.amount, HORIZONTAL_ALIGNMENT_CENTER, 32, 10, Color(1, 1, 1, 0.85))
+			draw_rect(Rect2(p.x - 14, p.y - 20, 28, 4), Color(0, 0, 0, 0.45))
+			draw_rect(Rect2(p.x - 14, p.y - 20, 28 * frac, 4), RES_COLORS[n.kind])
 
 func _draw_buildings(off: Vector2) -> void:
 	for cell in buildings:
@@ -702,6 +849,10 @@ func _draw_buildings(off: Vector2) -> void:
 			draw_arc(p, 25.0, 0.0, TAU, 32, Color(0.95, 0.82, 0.45, 0.28), 3.0)
 		draw_circle(p + Vector2(2, 4), size * 0.42, Color(0, 0, 0, 0.22))
 		_blit(KIND_ICONS.get(b.kind, "wall_wood"), Rect2(p - Vector2(size, size) * 0.5, Vector2(size, size)))
+		if b.kind == "HQ" or b.kind == "OUTPOST":
+			var name_cn := "总部" if b.kind == "HQ" else "哨站"
+			draw_rect(Rect2(p.x - 24, p.y + size * 0.5 + 1, 48, 14), Color(0, 0, 0, 0.55))
+			draw_string(font, Vector2(p.x - 24, p.y + size * 0.5 + 12), name_cn, HORIZONTAL_ALIGNMENT_CENTER, 48, 10, Color(1, 1, 1, 0.9))
 		if b.hp < b.max:
 			var frac: float = clampf(b.hp / b.max, 0.0, 1.0)
 			draw_rect(Rect2(p.x - 14, p.y - size * 0.5 - 8, 28, 4), Color(0, 0, 0, 0.5))
@@ -721,6 +872,8 @@ func _draw_enemies(off: Vector2) -> void:
 	for e in enemies:
 		var p: Vector2 = off + e.pos * TILE
 		var r := 11.0 if e.kind == "breaker" else (8.5 if e.kind == "fast" else 10.0)
+		if e.kind == "boss":
+			r = 18.0
 		draw_circle(p + Vector2(1, 3), r, Color(0, 0, 0, 0.22))
 		var tint := Color(1, 1, 1)
 		if e.get("slow", 0.0) > 0.0:
@@ -728,8 +881,9 @@ func _draw_enemies(off: Vector2) -> void:
 		_blit(ENEMY_ICONS[e.kind], Rect2(p - Vector2(r + 3, r + 3), Vector2((r + 3) * 2, (r + 3) * 2)), tint)
 		if e.hp < e.max:
 			var frac: float = clampf(e.hp / e.max, 0.0, 1.0)
-			draw_rect(Rect2(p.x - 11, p.y - r - 8, 22, 3), Color(0, 0, 0, 0.5))
-			draw_rect(Rect2(p.x - 11, p.y - r - 8, 22 * frac, 3), Color("#e0708a"))
+			var bar_w := 34.0 if e.kind == "boss" else 22.0
+			draw_rect(Rect2(p.x - bar_w * 0.5, p.y - r - 8, bar_w, 3), Color(0, 0, 0, 0.5))
+			draw_rect(Rect2(p.x - bar_w * 0.5, p.y - r - 8, bar_w * frac, 3), Color("#e0708a"))
 
 func _draw_projectiles(off: Vector2) -> void:
 	for p in projectiles:
@@ -778,82 +932,133 @@ func _draw_hud() -> void:
 	draw_rect(Rect2(0, 0, vs.x, HUD_H), Color("#171329"))
 	draw_rect(Rect2(0, HUD_H - 2, vs.x, 2), Color("#4a3f7a"))
 
+	# Right sidebar: build palette and upgrades live outside the map.
+	var sx := vs.x - SIDEBAR_W
+	draw_rect(Rect2(sx, HUD_H, SIDEBAR_W, vs.y - HUD_H), Color("#171329"))
+	draw_rect(Rect2(sx, HUD_H, 2, vs.y - HUD_H), Color("#4a3f7a"))
+
+	sidebar_tabs.clear()
+	var tw := 116.0
+	var th := 26.0
+	var ty := HUD_H + 12.0
+	for i in 2:
+		var tab: String = "build" if i == 0 else "upgrade"
+		var r := Rect2(sx + 10 + i * (tw + 8), ty, tw, th)
+		sidebar_tabs.append({"rect": r, "tab": tab})
+		var sel := sidebar_tab == tab
+		draw_rect(r, Color("#332a55") if sel else Color("#211c33"))
+		draw_rect(r, Color("#8f7cf0") if sel else Color(1, 1, 1, 0.12), false, 2.0)
+		draw_string(font, r.position + Vector2(10, 18), "建造" if tab == "build" else "升级", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f2ecff"))
+
 	var x := 16.0
 	for key in ["wood", "stone", "metal"]:
 		_chip(Vector2(x, 14), Vector2(150, 44), Color("#221c38"))
 		draw_rect(Rect2(x, 14, 4, 44), RES_COLORS[key])
 		_blit(RES_ICONS[key], Rect2(x + 10, 22, 28, 28))
-		draw_string(font, Vector2(x + 46, 30), key.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#9a8fc0"))
+		draw_string(font, Vector2(x + 46, 30), RES_NAMES[key], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("#9a8fc0"))
 		draw_string(font, Vector2(x + 46, 52), str(resources[key]), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color("#f2ecff"))
 		x += 158
 
 	var cx := vs.x * 0.5
-	draw_string(font, Vector2(cx - 130, 34), "DAY %02d" % day, HORIZONTAL_ALIGNMENT_CENTER, 260, 24, Color("#f4d38b"))
-	var pc := Color("#6fd2a8") if phase == "DAY" else Color("#e0708a")
-	draw_string(font, Vector2(cx - 130, 54), phase, HORIZONTAL_ALIGNMENT_CENTER, 260, 13, pc)
-	var total := 45.0 if phase == "NIGHT" else 30.0
-	var frac: float = clampf(phase_time / total, 0.0, 1.0)
+	var wave_title := "准备阶段" if wave == 0 else "第 %02d 波" % wave
+	draw_string(font, Vector2(cx - 130, 34), wave_title, HORIZONTAL_ALIGNMENT_CENTER, 260, 24, Color("#f4d38b"))
+	var timer_label := "准备时间" if wave == 0 else ("下一波" if wave < WIN_WAVES or victory_reached else "本波进行中")
+	draw_string(font, Vector2(cx - 130, 54), timer_label, HORIZONTAL_ALIGNMENT_CENTER, 260, 13, Color("#6fd2a8"))
+	var frac: float = clampf(wave_time / 60.0, 0.0, 1.0)
 	draw_rect(Rect2(cx - 130, 62, 260, 8), Color("#2a2342"))
-	draw_rect(Rect2(cx - 130, 62, 260 * frac, 8), pc)
-	draw_string(font, Vector2(cx - 130, 88), "%0.0fs" % maxf(phase_time, 0.0), HORIZONTAL_ALIGNMENT_CENTER, 260, 12, Color("#9a8fc0"))
+	draw_rect(Rect2(cx - 130, 62, 260 * frac, 8), Color("#6fd2a8"))
+	draw_string(font, Vector2(cx - 130, 88), "%0.0fs" % maxf(wave_time, 0.0), HORIZONTAL_ALIGNMENT_CENTER, 260, 12, Color("#9a8fc0"))
 
 	var rx := vs.x - 300.0
-	draw_string(font, Vector2(rx, 34), "WAVE %02d" % wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("#ffb45b"))
-	draw_string(font, Vector2(rx, 54), "FOES %d" % enemies.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
+	draw_string(font, Vector2(rx, 34), "怪物 %d" % enemies.size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("#ffb45b"))
 	var hq: Dictionary = buildings[hq_cell]
 	var hf: float = clampf(hq.hp / hq.max, 0.0, 1.0)
 	draw_rect(Rect2(rx, 62, 220, 10), Color("#2a2342"))
 	draw_rect(Rect2(rx, 62, 220 * hf, 10), Color("#6fd2a8").lerp(Color("#e0708a"), 1.0 - hf))
-	draw_string(font, Vector2(rx, 88), "HQ %d/%d" % [int(hq.hp), int(hq.max)], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.8))
-	if paused:
-		draw_string(font, Vector2(rx + 234, 34), "PAUSED", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#ffe3ad"))
+	draw_string(font, Vector2(rx, 88), "总部 %d/%d" % [int(hq.hp), int(hq.max)], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.8))
+	if paused and phase != "VICTORY" and phase != "DEFEAT":
+		draw_string(font, Vector2(rx + 234, 34), "暂停", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#ffe3ad"))
 
-	var bw := 160.0
-	var bh := 56.0
-	var by := vs.y - bh - 14
-	for i in BUILD_NAMES.size():
-		var r := Rect2(16 + i * (bw + 8), by, bw, bh)
-		build_buttons.append({"rect": r, "index": i})
-		var sel := selected_build == i
-		draw_rect(r, Color("#332a55") if sel else Color("#211c33"))
-		draw_rect(r, Color("#8f7cf0") if sel else Color(1, 1, 1, 0.12), false, 2.0)
-		if i > 0:
-			_blit(BUILD_ICONS[i], Rect2(r.position + Vector2(8, 12), Vector2(32, 32)))
+	var bw := 240.0
+	var bh := 44.0
+	var by := HUD_H + 48.0
+	if sidebar_tab == "build":
+		if show_builds:
+			for i in BUILD_NAMES.size():
+				var r := Rect2(sx + 10, by + i * (bh + 6), bw, bh)
+				build_buttons.append({"rect": r, "index": i})
+				var sel := selected_build == i
+				draw_rect(r, Color("#332a55") if sel else Color("#211c33"))
+				draw_rect(r, Color("#8f7cf0") if sel else Color(1, 1, 1, 0.12), false, 2.0)
+				if i > 0:
+					_blit(BUILD_ICONS[i], Rect2(r.position + Vector2(8, 6), Vector2(32, 32)))
+				else:
+					draw_string(font, r.position + Vector2(12, 30), "WASD", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
+				draw_string(font, r.position + Vector2(48, 20), "[%d] %s" % [i + 1, BUILD_NAMES[i]], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#f2ecff"))
+				var cost_txt := ""
+				for k in BUILD_COSTS[i]:
+					cost_txt += "%d %s " % [BUILD_COSTS[i][k], RES_SHORT[k]]
+				if cost_txt == "":
+					cost_txt = "免费"
+				var afford := _can_afford(BUILD_COSTS[i])
+				draw_string(font, r.position + Vector2(48, 38), cost_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#9a8fc0") if afford else Color("#e0708a"))
 		else:
-			draw_string(font, r.position + Vector2(12, 36), "WASD", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
-		draw_string(font, r.position + Vector2(48, 24), "[%d] %s" % [i + 1, BUILD_NAMES[i]], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#f2ecff"))
-		var cost_txt := ""
-		for k in BUILD_COSTS[i]:
-			cost_txt += "%d %s " % [BUILD_COSTS[i][k], k.substr(0, 1).to_upper()]
-		if cost_txt == "":
-			cost_txt = "free"
-		var afford := _can_afford(BUILD_COSTS[i])
-		draw_string(font, r.position + Vector2(48, 42), cost_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#9a8fc0") if afford else Color("#e0708a"))
+			draw_string(font, Vector2(sx + 10, by + 10), "建造栏已隐藏 (B)", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
+	elif sidebar_tab == "upgrade":
+		if show_upgrades:
+			for i in UPGRADE_IDS.size():
+				var id: String = UPGRADE_IDS[i]
+				var r := Rect2(sx + 10, by + i * 39, bw, 34)
+				upgrade_buttons.append({"rect": r, "id": id})
+				var maxed: bool = upgrades[id] >= UPGRADE_MAX[id]
+				var afford := _can_afford(_upgrade_cost(id)) and not maxed
+				draw_rect(r, Color("#2a2342") if afford else Color("#1e1a30"))
+				draw_rect(r, Color("#6fd2a8") if afford else Color(1, 1, 1, 0.08), false, 1.0)
+				draw_string(font, r.position + Vector2(10, 14), UPGRADE_NAMES[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f2ecff"))
+				var info := "等级 %d/%d" % [upgrades[id], UPGRADE_MAX[id]]
+				if not maxed:
+					var parts := []
+					var cost := _upgrade_cost(id)
+					for k in cost:
+						parts.append("%d %s" % [cost[k], RES_SHORT[k]])
+					info += "   " + " ".join(parts)
+				draw_string(font, r.position + Vector2(10, 28), info, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#9a8fc0") if afford else Color("#e0708a"))
+		else:
+			draw_string(font, Vector2(sx + 10, by + 10), "升级面板已隐藏 (U)", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#9a8fc0"))
 
-	if show_upgrades:
-		var ux := vs.x - 252.0
-		var uy := HUD_H + 16.0
-		var panel := Rect2(ux - 12, uy - 30, 248, UPGRADE_IDS.size() * 42 + 44)
-		draw_rect(panel, Color(0.09, 0.08, 0.16, 0.86))
-		draw_rect(panel, Color(1, 1, 1, 0.1), false, 1.0)
-		draw_string(font, Vector2(ux, uy - 10), "UPGRADES  (U)", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#ffe3ad"))
-		for i in UPGRADE_IDS.size():
-			var id: String = UPGRADE_IDS[i]
-			var r := Rect2(ux, uy + i * 42, 224, 36)
-			upgrade_buttons.append({"rect": r, "id": id})
-			var maxed: bool = upgrades[id] >= UPGRADE_MAX[id]
-			var afford := _can_afford(_upgrade_cost(id)) and not maxed
-			draw_rect(r, Color("#2a2342") if afford else Color("#1e1a30"))
-			draw_rect(r, Color("#6fd2a8") if afford else Color(1, 1, 1, 0.08), false, 1.0)
-			draw_string(font, r.position + Vector2(10, 16), UPGRADE_NAMES[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f2ecff"))
-			var info := "LV %d/%d" % [upgrades[id], UPGRADE_MAX[id]]
-			if not maxed:
-				var parts := []
-				var cost := _upgrade_cost(id)
-				for k in cost:
-					parts.append("%d %s" % [cost[k], k.substr(0, 1).to_upper()])
-				info += "   " + " ".join(parts)
-			draw_string(font, r.position + Vector2(10, 30), info, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#9a8fc0") if afford else Color("#e0708a"))
+func _draw_end_screen(vs: Vector2, title: String, subtitle: String, color: Color) -> void:
+	end_buttons = []
+	draw_rect(Rect2(0, 0, vs.x, vs.y), Color(0.05, 0.02, 0.06, 0.55))
+	var cx := vs.x * 0.5
+	var panel := Rect2(cx - 320, vs.y * 0.5 - 80, 640, 200)
+	draw_rect(panel, Color(0.05, 0.02, 0.06, 0.72))
+	draw_rect(panel, Color(1, 1, 1, 0.08), false, 1.0)
+	draw_string(font, Vector2(cx - 300, vs.y * 0.5 - 50), title, HORIZONTAL_ALIGNMENT_CENTER, 600, 44, color)
+	draw_string(font, Vector2(cx - 300, vs.y * 0.5 - 10), subtitle, HORIZONTAL_ALIGNMENT_CENTER, 600, 18, Color("#f2ecff"))
+	var hq: Dictionary = buildings[hq_cell]
+	var stats := "第 %d 波  |  总部 %d/%d" % [wave, int(hq.hp), int(hq.max)]
+	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 24), stats, HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#9a8fc0"))
+	var res := "木材 %d   石头 %d   金属 %d" % [resources.wood, resources.stone, resources.metal]
+	draw_string(font, Vector2(cx - 300, vs.y * 0.5 + 50), res, HORIZONTAL_ALIGNMENT_CENTER, 600, 16, Color("#9a8fc0"))
+
+	var actions: Array = []
+	if phase == "VICTORY":
+		actions = [["continue", "继续防守"], ["restart", "重新开始"], ["load", "读取存档"], ["exit", "退出游戏"]]
+	else:
+		actions = [["restart", "重新开始"], ["load", "读取存档"], ["exit", "退出游戏"]]
+	var bw := 130.0
+	var bh := 32.0
+	var gap := 10.0
+	var total_w := actions.size() * bw + (actions.size() - 1) * gap
+	var bx := cx - total_w * 0.5
+	var by := vs.y * 0.5 + 80.0
+	for i in actions.size():
+		var r := Rect2(bx + i * (bw + gap), by, bw, bh)
+		end_buttons.append({"rect": r, "action": actions[i][0]})
+		draw_rect(r, Color("#2a2342"))
+		draw_rect(r, Color("#8f7cf0"), false, 1.5)
+		draw_string(font, Vector2(r.position.x, r.position.y + 21), actions[i][1],
+			HORIZONTAL_ALIGNMENT_CENTER, bw, 14, Color("#f2ecff"))
 
 func _draw_overlays() -> void:
 	var vs := _view_size()
@@ -863,12 +1068,12 @@ func _draw_overlays() -> void:
 		c.a = a
 		draw_string(font, Vector2(vs.x * 0.5 - 300, HUD_H + 60), toast, HORIZONTAL_ALIGNMENT_CENTER, 600, 26, c)
 	if phase == "DEFEAT":
-		draw_rect(Rect2(0, 0, vs.x, vs.y), Color(0.05, 0.02, 0.06, 0.55))
-		draw_string(font, Vector2(vs.x * 0.5 - 300, vs.y * 0.5 - 10), "HQ DESTROYED", HORIZONTAL_ALIGNMENT_CENTER, 600, 44, Color("#ff8d86"))
-		draw_string(font, Vector2(vs.x * 0.5 - 300, vs.y * 0.5 + 34), "F9 to load  -  Esc to quit", HORIZONTAL_ALIGNMENT_CENTER, 600, 18, Color("#f2ecff"))
+		_draw_end_screen(vs, "总部被摧毁", "第 %d 波" % wave, Color("#ff8d86"))
+	elif phase == "VICTORY":
+		_draw_end_screen(vs, "胜利", "守住 %d 波" % WIN_WAVES, Color("#ffe39a"))
 	elif paused:
 		draw_rect(Rect2(0, 0, vs.x, vs.y), Color(0.04, 0.03, 0.09, 0.45))
-		draw_string(font, Vector2(vs.x * 0.5 - 300, vs.y * 0.5), "PAUSED", HORIZONTAL_ALIGNMENT_CENTER, 600, 40, Color("#ffe3ad"))
+		draw_string(font, Vector2(vs.x * 0.5 - 300, vs.y * 0.5), "暂停", HORIZONTAL_ALIGNMENT_CENTER, 600, 40, Color("#ffe3ad"))
 
 # ------------------------------------------------------------------ save/load
 func _save_game() -> void:
@@ -877,15 +1082,20 @@ func _save_game() -> void:
 		"player": {"x": player.x, "y": player.y},
 		"outpost_cell": {"x": outpost_cell.x, "y": outpost_cell.y},
 		"wave": wave,
+		"victory_reached": victory_reached,
 		"paused": paused,
 		"resources": resources,
 		"upgrades": upgrades,
 		"day": day,
 		"phase": phase,
-		"phase_time": phase_time,
+		"wave_time": wave_time,
+		"spawn_queue": [],
 		"nodes": [],
 		"buildings": [],
 	}
+	for item in spawn_queue:
+		data.spawn_queue.append({"x": item.pos.x, "y": item.pos.y, "kind": item.kind,
+			"wave": item.wave, "delay": item.delay})
 	for n in nodes:
 		data.nodes.append({"x": n.cell.x, "y": n.cell.y, "kind": n.kind, "amount": n.amount})
 	for c in buildings:
@@ -956,9 +1166,30 @@ func _load_game() -> void:
 			"gather_speed": 0, "outpost_capacity": 0, "repair_speed": 0}
 	day = _safe_int(parsed.get("day", day), day)
 	var ph = parsed.get("phase", phase)
-	if typeof(ph) == TYPE_STRING and (ph == "DAY" or ph == "NIGHT" or ph == "DEFEAT"):
-		phase = ph
-	phase_time = _safe_float(parsed.get("phase_time", phase_time), phase_time)
+	if typeof(ph) == TYPE_STRING and (ph == "BATTLE" or ph == "DEFEAT" or ph == "VICTORY" or ph == "DAY" or ph == "NIGHT"):
+		if ph == "DAY" or ph == "NIGHT":
+			phase = "BATTLE"
+		else:
+			phase = ph
+	if parsed.has("victory_reached"):
+		victory_reached = _safe_bool(parsed.get("victory_reached", false), false)
+	else:
+		victory_reached = (phase == "VICTORY")
+	wave_time = _safe_float(parsed.get("wave_time", parsed.get("phase_time", wave_time)), wave_time)
+	var sq = parsed.get("spawn_queue", [])
+	if parsed.has("spawn_queue") and typeof(sq) == TYPE_ARRAY:
+		spawn_queue = []
+		for item in sq:
+			if typeof(item) != TYPE_DICTIONARY:
+				continue
+			spawn_queue.append({
+				"pos": Vector2(_safe_float(item.get("x", 0.0), 0.0), _safe_float(item.get("y", 0.0), 0.0)),
+				"kind": str(item.get("kind", "walker")),
+				"wave": _safe_int(item.get("wave", wave), wave),
+				"delay": _safe_float(item.get("delay", 0.0), 0.0),
+			})
+	else:
+		spawn_queue.clear()
 	var nd = parsed.get("nodes", [])
 	if parsed.has("nodes") and typeof(nd) == TYPE_ARRAY:
 		nodes = []
