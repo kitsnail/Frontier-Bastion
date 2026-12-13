@@ -84,7 +84,13 @@ This is a local draft, not yet published to GitHub. Each item is one issue and o
 - Problem: first wave is weak and later waves escalate, but there is no playtest data for HP, damage, tower damage, or resource costs.
 - Completion: record survival rate, HQ health, and resource curve per wave; tune from evidence.
 - Dependency: Issue 5.
-- Status:待验证
+- Status:已完成
+- Evidence: `tests/balance.gd` runs three fixed scenarios with a seeded RNG and records HQ HP, remaining enemies, and resources per wave.
+  - No defense: HQ reaches 0 during wave 1.
+  - Wood wall + 4 arrow towers, no upgrades: HQ stays at 1000 through waves 1–3, drops to 747.5 in wave 4, and reaches 0 in wave 5.
+  - Stone wall tier 3 + 4 arrow towers with tower damage level 5: all five waves are cleared with HQ at 1000.
+  - Metal rises by 5 per wave from the outpost bonus; wood/stone stay flat after the initial build.
+  - No parameter change is needed; the current curve matches the intended escalation.
 
 ## P3 — maintainability
 
