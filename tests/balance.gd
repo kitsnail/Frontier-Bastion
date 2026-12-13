@@ -51,7 +51,7 @@ func _run_scenario(name: String, wall_kind: int, tower_kind: int, tower_rows: Ar
 			m.wave_time -= DT
 			frames += 1
 		var extra := 0
-		while m.phase == "BATTLE" and not m.enemies.is_empty() and extra < 3000:
+		while m.phase == "BATTLE" and not m.enemies.is_empty() and extra < 6000:
 			m._simulate(DT)
 			extra += 1
 		m._check_victory()
@@ -74,7 +74,7 @@ func _run_scenario(name: String, wall_kind: int, tower_kind: int, tower_rows: Ar
 
 func _run() -> void:
 	var none := _run_scenario("no defense", 0, 0, [], 0, 1)
-	_check(none.phase == "DEFEAT", "no defense loses the first wave")
+	_check(none.phase == "DEFEAT" and none.waves.size() == 1, "no defense loses the first wave")
 
 	var basic := _run_scenario("wood wall + 4 arrow", 1, 3, [13, 14, 16, 17], 0, 1)
 	_check(basic.waves.size() == 5 and basic.phase == "DEFEAT", "basic build survives to wave 5 and loses")
