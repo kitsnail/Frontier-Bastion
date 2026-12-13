@@ -9,6 +9,8 @@ const MAP_SIZE := Vector2(COLS * TILE, ROWS * TILE)
 const HUD_H := 104
 const SIDEBAR_W := 260.0
 const WIN_WAVES := 5
+const PREP_TIME := 15.0
+const WAVE_TIME := 10.0
 const SAVE_PATH := "user://frontier_save.json"
 const TEX_DIR := "res://assets/generated/"
 
@@ -68,7 +70,7 @@ var outpost_cell := Vector2i(7, 19)
 
 var phase := "BATTLE"
 var day := 1
-var wave_time := 60.0
+var wave_time := PREP_TIME
 var paused := false
 var selected_build := 0
 var wave := 0
@@ -458,7 +460,7 @@ func _advance_wave() -> void:
 		resources.metal += bonus
 		_add_float("+%d 金属" % bonus, Vector2(outpost_cell) + Vector2(0.5, 0.5), Color("#8fd0e8"))
 	_spawn_wave(wave)
-	wave_time = 60.0
+	wave_time = WAVE_TIME
 	var count := 30 + (1 if wave == WIN_WAVES else 0)
 	_toast("第 %02d 波 - %d 只怪物" % [wave, count])
 	_play("wave")
@@ -589,7 +591,7 @@ func _continue_after_victory() -> void:
 	victory_reached = true
 	phase = "BATTLE"
 	paused = false
-	wave_time = 60.0
+	wave_time = WAVE_TIME
 	toast = ""
 	toast_life = 0.0
 	_toast("继续防守 - 第 %02d 波" % wave)
@@ -613,7 +615,7 @@ func _reset_game() -> void:
 	move_target = Vector2(-1, -1)
 	phase = "BATTLE"
 	day = 1
-	wave_time = 60.0
+	wave_time = PREP_TIME
 	paused = false
 	selected_build = 0
 	wave = 0
@@ -624,7 +626,7 @@ func _reset_game() -> void:
 	hover_cell = Vector2i(-1, -1)
 	_recompute_flow()
 	_save_game()
-	_toast("新游戏开始 - 准备时间 60 秒")
+	_toast("新游戏开始 - 准备时间 15 秒")
 
 func _click_cell(cell: Vector2i) -> void:
 	if cell.x < 0 or cell.y < 0 or cell.x >= COLS or cell.y >= ROWS:
@@ -974,7 +976,8 @@ func _draw_hud() -> void:
 	draw_string(font, Vector2(cx - 130, 34), wave_title, HORIZONTAL_ALIGNMENT_CENTER, 260, 24, Color("#f4d38b"))
 	var timer_label := "准备时间" if wave == 0 else ("下一波" if wave < WIN_WAVES or victory_reached else "本波进行中")
 	draw_string(font, Vector2(cx - 130, 54), timer_label, HORIZONTAL_ALIGNMENT_CENTER, 260, 13, Color("#6fd2a8"))
-	var frac: float = clampf(wave_time / 60.0, 0.0, 1.0)
+	var duration: float = PREP_TIME if wave == 0 else WAVE_TIME
+	var frac: float = clampf(wave_time / duration, 0.0, 1.0)
 	draw_rect(Rect2(cx - 130, 62, 260, 8), Color("#2a2342"))
 	draw_rect(Rect2(cx - 130, 62, 260 * frac, 8), Color("#6fd2a8"))
 	draw_string(font, Vector2(cx - 130, 88), "%0.0fs" % maxf(wave_time, 0.0), HORIZONTAL_ALIGNMENT_CENTER, 260, 12, Color("#9a8fc0"))
