@@ -482,8 +482,8 @@ func _burst(pos: Vector2, color: Color, count: int, speed: float) -> void:
 			"pos": pos, "vel": Vector2(cos(a), sin(a)) * s, "life": 0.4 + rng.randf() * 0.4,
 			"max": 0.8, "color": color, "size": 2.0 + rng.randf() * 2.5,
 		})
-	if particles.size() > 900:
-		particles = particles.slice(particles.size() - 900)
+	if particles.size() > 300:
+		particles = particles.slice(particles.size() - 300)
 
 func _update_particles(delta: float) -> void:
 	for p in particles:
@@ -813,23 +813,21 @@ func _draw() -> void:
 
 func _draw_terrain(off: Vector2) -> void:
 	var vs := _view_size()
-	draw_rect(Rect2(off, MAP_SIZE), Color("#3d5a33"))
+	var map_rect := Rect2(off, MAP_SIZE)
+	draw_rect(map_rect, Color("#3d5a33"))
+	if tex.has("terrain"):
+		draw_texture_rect(tex["terrain"], map_rect, true, Color(0.97, 0.99, 0.95))
 	var x0 := maxi(0, int(floor((0.0 - off.x) / TILE)) - 1)
 	var x1 := mini(COLS - 1, int(ceil((vs.x - off.x) / TILE)) + 1)
 	var y0 := maxi(0, int(floor((HUD_H - off.y) / TILE)) - 1)
 	var y1 := mini(ROWS - 1, int(ceil((vs.y - off.y) / TILE)) + 1)
-	for y in range(y0, y1 + 1):
-		for x in range(x0, x1 + 1):
-			var h := ((x * 73856093) ^ (y * 19349663)) & 7
-			var tint := Color(1, 1, 1).lerp(Color(0.92, 0.98, 0.9), h / 14.0)
-			_blit("terrain", Rect2(off + Vector2(x, y) * TILE, Vector2(TILE, TILE)), tint)
 	for x in range(x0, x1 + 1):
 		if x % 10 == 0:
 			draw_line(Vector2(off.x + x * TILE, off.y), Vector2(off.x + x * TILE, off.y + MAP_SIZE.y), Color(1, 1, 1, 0.05), 1.0)
 	for y in range(y0, y1 + 1):
 		if y % 10 == 0:
 			draw_line(Vector2(off.x, off.y + y * TILE), Vector2(off.x + MAP_SIZE.x, off.y + y * TILE), Color(1, 1, 1, 0.05), 1.0)
-	draw_rect(Rect2(off, MAP_SIZE), Color("#1b2a1a"), false, 3.0)
+	draw_rect(map_rect, Color("#1b2a1a"), false, 3.0)
 
 func _draw_nodes(off: Vector2) -> void:
 	for n in nodes:
