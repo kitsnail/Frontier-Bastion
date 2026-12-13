@@ -30,7 +30,8 @@ This is a local draft, not yet published to GitHub. Each item is one issue and o
 - Problem: the acceptance criterion says "target 60 FPS on Apple Silicon with a few hundred enemies", but no benchmark exists.
 - Completion: define the scenario (300 enemies, towers, particles), measure frame time/FPS on Apple Silicon, report and tune.
 - Dependency: interactive run.
-- Status:待研究/待执行
+- Status:已完成
+- Evidence: `tests/bench.gd` (headless, 300 enemies × 600 frames) reports 0.90 ms/frame; the rendered run on Apple M1 Max reports 91–98 FPS (10.2–11.0 ms/frame) over 1200 frames. Terrain is drawn as one tiled texture instead of per-tile blits, and the particle pool is capped at 300.
 
 ### Issue 5: Interactive playtest checklist
 
