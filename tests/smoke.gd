@@ -24,27 +24,27 @@ func _run() -> void:
 	check(m.flow[m.hq_cell.y][m.hq_cell.x] == 0, "flow field seeds HQ with distance 0")
 	check(m.flow[0][0] > 0, "flow field reaches the map corner")
 
-	# the first minute is preparation time, then the first wave streams in
+	# the first 15 seconds are preparation time, then the first wave streams in
 	check(m.phase == "BATTLE", "game starts in continuous battle phase")
-	check(m.wave == 0 and m.enemies.is_empty(), "first minute is preparation time")
-	check(absf(m.wave_time - 60.0) < 0.01, "preparation timer is 60 seconds")
+	check(m.wave == 0 and m.enemies.is_empty(), "first 15 seconds are preparation time")
+	check(absf(m.wave_time - 15.0) < 0.01, "preparation timer is 15 seconds")
 	m.wave_time = 0.0
 	m._advance_wave()
 	check(m.wave == 1 and m.spawn_queue.size() == 30, "first wave queues 30 monsters")
 	check(m.wave == 1 and m.day == 2, "first wave advances day to 2")
 
-	# the 60-second timer advances the wave through _process
+	# the 10-second wave timer advances the wave through _process
 	m.phase = "BATTLE"
 	m.wave = 0
 	m.day = 1
-	m.wave_time = 60.0
+	m.wave_time = 10.0
 	m.paused = false
 	m.victory_reached = false
 	m.enemies.clear()
 	m.spawn_queue.clear()
-	for i in 3601:
+	for i in 601:
 		m._process(1.0 / 60.0)
-	check(m.wave == 1, "60-second timer advances the first wave")
+	check(m.wave == 1, "10-second timer advances the first wave")
 	check(m.wave == 1 and m.day == 2, "first wave advances day to 2")
 	for i in 30:
 		m._update_spawns(1.0)
@@ -468,8 +468,8 @@ func _run() -> void:
 	m._reset_game()
 	check(m.phase == "BATTLE" and m.paused == false and m.wave == 0 and m.day == 1,
 		"restart resets phase, wave and day")
-	check(m.enemies.is_empty() and m.spawn_queue.is_empty() and absf(m.wave_time - 60.0) < 0.01,
-		"restart starts with a 60-second preparation time")
+	check(m.enemies.is_empty() and m.spawn_queue.is_empty() and absf(m.wave_time - 15.0) < 0.01,
+		"restart starts with a 15-second preparation time")
 	m.wave_time = 0.0
 	m._advance_wave()
 	for i in 30:

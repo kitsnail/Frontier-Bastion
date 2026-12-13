@@ -6,7 +6,7 @@
 
 ## Context
 
-Frontier Bastion is a continuous battle: a 60-second preparation window, then one wave every 60 seconds. The code still carries a `day` variable, saves it, and the MVP spec says nodes respawn each day, the HUD shows a day count, and the game saves on day start. In practice:
+Frontier Bastion is a continuous battle: a 15-second preparation window, then one wave every 10 seconds. The code still carries a `day` variable, saves it, and the MVP spec says nodes respawn each day, the HUD shows a day count, and the game saves on day start. In practice:
 
 - `day` is initialized to 1 and never incremented (`scripts/main.gd:70`, `scripts/main.gd:614`).
 - `_advance_wave` resets every resource node to 100 each wave (`scripts/main.gd:453-454`).
